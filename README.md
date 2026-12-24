@@ -1,128 +1,121 @@
 # RumeCode
 
-**Your self-hosted, open-source AI coding agent.** Bring your own API key and let the
-agent read and edit your project, run tests and commands in a sandbox, use a real
-terminal, review diffs, and restore checkpoints — all from a browser UI that you run on
-your own machine or server.
+日本語の README です。English: [README.en.md](README.en.md)
 
-> Status: **v0.1.0-alpha** — usable core, with the limitations listed below and in
-> [PROGRESS.md](PROGRESS.md).
+**セルフホスト型・オープンソースのAIコーディングエージェント。** 自分のAPIキー（BYOK）を使って、
+ブラウザからプロジェクトのコードを読み書きし、テストやコマンドをサンドボックスで実行し、ターミナル・
+差分確認・チェックポイント復元まで行えます。
 
-## Features
+> ステータス: **v0.1.0-alpha** — コア機能は実装済みですが、制限事項があります
+> （[PROGRESS.md](PROGRESS.md) を参照）。
 
-- **BYOK providers** — DeepSeek, OpenAI, OpenRouter, Anthropic, Google Gemini, Groq,
-  Mistral, xAI, Alibaba Cloud Model Studio, SiliconFlow, Together AI, Fireworks AI,
-  OpenKodo, Malibu, Ollama, LM Studio, OpenAI-compatible endpoints and custom APIs.
-  No model names are hardcoded: models are discovered from the provider or entered by you.
-- **Autonomous agent** — tool calling loop with Ask / Plan / Agent / Auto modes,
-  persistent approvals, budget and loop limits, automatic retries before output, and
-  conversation summarization for long chats.
-- **Real project workspace** — create projects, clone public Git repositories or import
-  ZIP archives; browse, edit, upload, rename and search files with Monaco, previews and
-  diffs.
-- **Safe execution** — commands and terminals run in a `bubblewrap` sandbox with only
-  the current project mounted at `/workspace`, plus secret files hidden from AI tools.
-  If isolation is unavailable, execution fails instead of falling back to the host.
-- **Checkpoints** — automatic snapshots before AI file edits, conflict-preserving
-  restore, and a checkpoint timeline per project.
-- **Chat experience** — streaming responses and reasoning, tool-call cards, approval
-  prompts, tasks, attachments (images/text), `@file` / `@folder` / `@git` /
-  `@terminal` / `@selection` mentions and slash commands.
-- **Security first** — Argon2id passwords, encrypted API keys and custom headers
-  (AES-256-GCM), HTTP-only sessions, CSRF/origin checks, login rate limits and
-  secret redaction in logs and errors.
-- **Localized UI** — English and Japanese, dark by default with light/system themes.
-- **Usage dashboard** — tokens, estimated cost, success rate, latency, speed, TTFT,
-  daily chart, per-model/provider/project breakdowns, recent requests and CSV/JSON
-  export. Provider limits are shown only where the provider exposes an official
-  endpoint (OpenKodo, DeepSeek, OpenRouter).
+## 主な機能
 
-## Quick start (Docker Compose)
+- **BYOKプロバイダー** — DeepSeek、OpenAI、OpenRouter、Anthropic、Google Gemini、Groq、
+  Mistral、xAI、Alibaba Cloud Model Studio、SiliconFlow、Together AI、Fireworks AI、
+  OpenKodo、Malibu、Ollama、LM Studio、OpenAI互換エンドポイント、カスタムAPI。
+  モデル名はハードコードせず、プロバイダーから取得するか手動で登録します。
+- **自律エージェント** — Ask / Plan / Agent / Auto モード、承認の永続化、予算・ループ制限、
+  出力前のみの自動リトライ、長い会話の自動要約に対応したツール呼び出しループ。
+- **プロジェクトワークスペース** — プロジェクト作成、公開Gitリポジトリのクローン、ZIPの
+  インポート、Monacoエディター、プレビュー、差分表示、ファイル検索。
+- **安全な実行** — コマンドとターミナルは `bubblewrap` サンドボックス内で実行され、
+  現在のプロジェクトだけを `/workspace` にマウントし、秘密ファイルはAIツールから隠されます。
+  隔離環境を用意できない場合はホスト上で実行せずエラーにします。
+- **チェックポイント** — AIによるファイル編集前に自動スナップショットを作成し、
+  ユーザーが変更したファイルを保護したまま復元できます。
+- **チャット体験** — ストリーミング応答・推論表示、ツールカード、承認、タスク、
+  画像・テキスト添付、`@file` / `@folder` / `@git` / `@terminal` / `@selection` メンション、
+  スラッシュコマンド。
+- **セキュリティ** — Argon2idによるパスワード、AES-256-GCMで暗号化したAPIキーとカスタム
+  ヘッダー、HTTP-onlyセッション、CSRF/Origin検証、ログイン試行制限、ログとエラー内の秘密情報の伏せ字化。
+- **日英UI** — 日本語・英語、デフォルトはダークテーマ（ライト・システムテーマ対応）。
+- **使用量ダッシュボード** — トークン数、推定コスト、成功率、レイテンシ、速度、TTFT、
+  日別グラフ、モデル別・プロバイダー別・プロジェクト別の内訳、最近のリクエスト、CSV/JSON出力。
+  プロバイダー上限は公式APIが提供するOpenKodo・DeepSeek・OpenRouterのみ表示します。
 
-Requirements: Docker Engine with Compose v2 on a Linux host (or Docker Desktop with
-Linux containers).
+## クイックスタート（Docker Compose）
+
+必要なもの: Linux上のDocker Engine + Compose v2（またはLinuxコンテナを使うDocker Desktop）。
 
 ```bash
-cp .env.example .env      # optional; review the settings
+cp .env.example .env      # 任意。設定を確認してください
 docker compose up -d --build
 ```
 
-Open **http://localhost:18080** and follow the setup wizard:
+**http://localhost:18080** を開き、セットアップウィザードを進めます。
 
-1. Choose language and theme.
-2. Create the administrator account (password hashed with Argon2id).
-3. Add a provider preset, base URL and your API key; test the connection and pick or
-   enter a model.
-4. Name the workspace and finish.
+1. 言語とテーマを選択。
+2. 管理者アカウントを作成（パスワードはArgon2idでハッシュ化）。
+3. プロバイダーのプリセット・Base URL・APIキーを入力し、接続テストでモデルを選択または手入力。
+4. ワークスペース名を設定して完了。
 
-Only port **18080** (the Web UI) is published. The API (`18081`) and runner (`18082`)
-stay on the internal Docker network, and the browser reaches them through the Web
-server's `/api/*` and `/ws/*` proxy.
+公開されるポートは **18080**（Web UI）のみです。API（18081）とランナー（18082）は
+Docker内部ネットワークにあり、ブラウザーはWebサーバーの `/api/*` と `/ws/*` プロキシ経由で
+アクセスします。
 
-> The first build installs packages with `pnpm install --no-frozen-lockfile` because a
-> lockfile is not committed yet. See [PROGRESS.md](PROGRESS.md).
+> ロックファイルが未コミットのため、初回ビルドは `pnpm install --no-frozen-lockfile` を
+> 使います。詳細は [PROGRESS.md](PROGRESS.md) を参照してください。
 
-### What gets persisted
+### 保存されるデータ
 
-| Volume | Purpose |
+| ボリューム | 内容 |
 | --- | --- |
-| `rumecode-data` | SQLite database, users, chats, usage and settings |
-| `rumecode-secrets` | API key encryption master key (`/secrets/master.key`) |
-| `rumecode-runner-secret` | Shared API ↔ runner service token |
-| `rumecode-projects` | Project files mounted into the runner sandbox |
+| `rumecode-data` | SQLiteデータベース、ユーザー、チャット、使用量、設定 |
+| `rumecode-secrets` | APIキー暗号化用マスターキー（`/secrets/master.key`） |
+| `rumecode-runner-secret` | API ↔ ランナー間のサービストークン |
+| `rumecode-projects` | ランナーのサンドボックスにマウントするプロジェクトファイル |
 
-## Portable edition (no Docker)
+## ポータブル版（Dockerなし）
 
-Requirements: Node.js 22.12+ on the machine that runs RumeCode, and network access on
-first run (dependencies are installed automatically with pnpm, Corepack or npx).
+必要なもの: RumeCodeを動かすマシンに Node.js 22.12以上。初回起動時のみネットワーク接続が必要です
+（依存関係は pnpm / Corepack / npx のいずれかで自動インストールされます）。
 
-From this repository:
+このリポジトリから直接:
 
 ```bash
-node portable/start.mjs           # or: ./portable/start.sh  /  portable\start.cmd
+node portable/start.mjs           # または ./portable/start.sh  /  portable\start.cmd
 ```
 
-From a release: download `rumecode-portable.zip` or `rumecode-portable.tar.gz` from
-GitHub Releases, extract it, then run `./start.sh` (Linux/macOS) or `start.cmd`
-(Windows).
+リリースから使う場合: GitHub Releases の `rumecode-portable.zip` または
+`rumecode-portable.tar.gz` をダウンロードして展開し、`./start.sh`（Linux/macOS）または
+`start.cmd`（Windows）を実行します。
 
-- One command starts the API, runner and Web UI, picks free ports and opens
-  `http://127.0.0.1:18080` (or the next free port).
-- Data lives inside the folder: `portable-data/` in a source checkout, `data/` in a
-  packaged portable release (SQLite database, secrets, workspaces, uploads, logs,
-  update cache). Nothing outside the folder is modified.
-- Commands and terminals use Linux `bubblewrap`. On macOS, Windows, or Linux without
-  `bwrap`, the launcher reports that the sandbox is unavailable: chat, file editing,
-  previews and checkpoints work, while commands and terminals return
-  `SANDBOX_UNAVAILABLE` instead of running on the host.
-- `start.sh --update` (Windows: `start.cmd --update`) updates a packaged release,
-  verifying `SHA256SUMS.txt` when present and keeping `data/`.
-- See the [portable guide](docs/en/portable.md) for all options and environment
-  variables.
+- 1つのコマンドで API・ランナー・Web UI を起動し、空いているポートを自動選択して
+  `http://127.0.0.1:18080`（使用中なら次の空きポート）をブラウザーで開きます。
+- データはフォルダー内に保存されます: ソース実行では `portable-data/`、ポータブル版では
+  `data/`（SQLite、秘密キー、ワークスペース、アップロード、ログ、更新キャッシュ）。
+  フォルダー外は変更しません。
+- コマンドとターミナルは Linux の `bubblewrap` を使います。macOS・Windows・`bwrap` のない
+  Linux では、ランチャーがサンドボックス利用不可と表示します。チャット・ファイル編集・
+  プレビュー・チェックポイントは動作し、コマンドとターミナルはホスト上で実行せず
+  `SANDBOX_UNAVAILABLE` を返します。
+- `start.sh --update`（Windows: `start.cmd --update`）でポータブル版を更新できます。
+  `SHA256SUMS.txt` があればチェックサムを検証し、`data/` は保持します。
+- 詳しいオプションと環境変数は [ポータブルガイド](docs/ja/portable.md) を参照してください。
 
-## Updates
+## アップデート
 
-RumeCode can check GitHub Releases for a newer version. Open **Settings → About →
-App updates** and choose **Check for updates**. Nothing is downloaded or installed
-until you run an update command.
+RumeCode は GitHub Releases で新しいバージョンを確認できます。**設定 → このアプリについて →
+アプリのアップデート** を開き、**アップデートを確認** を押します。更新コマンドを実行するまで
+ダウンロードやインストールは行いません。
 
-| Edition | How to update |
+| 実行方法 | 更新手順 |
 | --- | --- |
 | Docker Compose | `git pull && docker compose up -d --build` |
-| Portable release | Stop RumeCode, then run `./start.sh --update` (Windows: `start.cmd --update`) |
-| Source checkout | `git pull && pnpm install --no-frozen-lockfile` |
-| Check only | `./start.sh --check-update` (or `node portable/update.mjs --check`) |
+| ポータブル版 | RumeCode を停止して `./start.sh --update`（Windows: `start.cmd --update`） |
+| ソース実行 | `git pull && pnpm install --no-frozen-lockfile` |
+| 確認のみ | `./start.sh --check-update`（または `node portable/update.mjs --check`） |
 
-Update checks read the public GitHub repository configured by
-`RUMECODE_UPDATE_REPOSITORY` (default `suzz-u/RumeCode`); forks should set it to their
-own `owner/name`. Maintainers publish the portable archives and `SHA256SUMS.txt` by
-pushing a tag that matches the package version (for example `v0.1.0-alpha`), which runs
-the Release workflow.
+アップデート確認は `RUMECODE_UPDATE_REPOSITORY`（既定 `suzz-u/RumeCode`）で指定した
+公開GitHubリポジトリを参照します。フォークでは自分の `owner/name` に変更してください。
+メンテナーはパッケージのバージョンと一致するタグ（例: `v0.1.0-alpha`）を push すると
+Release ワークフローがポータブル版アーカイブと `SHA256SUMS.txt` を作成・添付します。
 
-## Local development
+## ローカル開発
 
-Requirements: Node.js 22.12+ (Node 24 recommended), pnpm 12.30.1, and on Linux
-`bubblewrap` (`bwrap`) for running commands/terminals outside Docker.
+必要なもの: Node.js 22.12以上（24推奨）、pnpm 12.30.1。Docker外でコマンドやターミナルを
+使う場合はLinuxに `bubblewrap`（`bwrap`）が必要です。
 
 ```bash
 pnpm install
@@ -131,12 +124,12 @@ pnpm test
 pnpm lint
 ```
 
-Run the services. Export one shared data directory first so the API and runner use
-the same token and key, then start each service in its own terminal (or run
-`pnpm dev` to start all three with that same environment):
+APIとランナーが同じトークンとキーを使えるよう、共通のデータディレクトリを先に
+exportしてから、各サービスをターミナルで起動します（同じ環境で `pnpm dev` を実行して
+3つ同時に起動することもできます）。
 
 ```bash
-# Use one shared data directory so the API and runner share the token and key.
+# APIとランナーがトークンとキーを共有できるよう、同じデータディレクトリを指定します。
 export RUMECODE_DATA_DIR="$PWD/.rumecode-dev"
 
 RUMECODE_RUNNER_URL=http://127.0.0.1:18082 \
@@ -150,83 +143,79 @@ RUMECODE_API_INTERNAL_URL=http://127.0.0.1:18081 \
 pnpm --filter @rumecode/web dev
 ```
 
-The Web UI is served at `http://localhost:18080`. The runner reads
-`RUMECODE_RUNNER_SECRET_FILE` (default: `$RUMECODE_DATA_DIR/runner-token`) and waits
-for the API to create it on first start.
+Web UI は `http://localhost:18080` で起動します。ランナーは
+`RUMECODE_RUNNER_SECRET_FILE`（既定: `$RUMECODE_DATA_DIR/runner-token`）を読み込み、
+初回起動時にAPIが作成するのを待ちます。
 
-On macOS, Docker Compose is the recommended way to run the runner because the sandbox
-relies on Linux namespaces via `bubblewrap`.
+macOSでは `bubblewrap` がLinuxの名前空間を使うため、Docker Composeでの実行を推奨します。
 
-## Configuration
+## 設定
 
-All configuration is optional; see [.env.example](.env.example) and the
-[configuration guide](docs/en/configuration.md).
+すべての設定は任意です。[.env.example](.env.example) と
+[設定ガイド](docs/ja/configuration.md) を参照してください。
 
-| Variable | Default | Description |
+| 変数 | 既定値 | 説明 |
 | --- | --- | --- |
-| `RUMECODE_PORT` | `18080` | Published Web UI port (Compose) |
-| `RUMECODE_LOG_LEVEL` | `info` | Log level |
-| `RUMECODE_COOKIE_SECURE` | `false` | Set `true` only when serving over HTTPS |
-| `RUMECODE_TRUST_PROXY` | `false` | Trust `X-Forwarded-*` from a reverse proxy |
-| `RUMECODE_SESSION_DAYS` | `30` | Session lifetime in days |
-| `RUMECODE_WEB_ORIGIN` | `http://localhost:18080` | First-party origin for CSRF checks |
-| `TZ` | `UTC` | Container timezone |
-| `RUMECODE_DATA_DIR` | `./data` | Local API/runner data directory |
-| `RUMECODE_DB_PATH` | `$RUMECODE_DATA_DIR/rumecode.db` | SQLite database path |
-| `RUMECODE_MASTER_KEY_PATH` | `$RUMECODE_DATA_DIR/secrets/master.key` | Encryption key file |
-| `RUMECODE_RUNNER_URL` | `http://127.0.0.1:18082` | Internal runner URL used by the API |
-| `RUMECODE_API_INTERNAL_URL` | `http://127.0.0.1:18081` | API URL used by the Web proxy |
-| `RUMECODE_WORKSPACE_ROOT` | `$RUMECODE_DATA_DIR/workspaces` | Runner project root |
-| `RUMECODE_TERMINAL_SHELL` | `/bin/bash` | Shell inside terminals |
-| `RUMECODE_UPDATE_REPOSITORY` | `suzz-u/RumeCode` | GitHub `owner/name` used for update checks and releases |
+| `RUMECODE_PORT` | `18080` | 公開するWeb UIポート（Compose） |
+| `RUMECODE_LOG_LEVEL` | `info` | ログレベル |
+| `RUMECODE_COOKIE_SECURE` | `false` | HTTPSで配信する場合のみ `true` |
+| `RUMECODE_TRUST_PROXY` | `false` | 信頼できるリバースプロキシの後方で `X-Forwarded-*` を信頼 |
+| `RUMECODE_SESSION_DAYS` | `30` | セッション有効日数 |
+| `RUMECODE_WEB_ORIGIN` | `http://localhost:18080` | CSRF検証に使う同一オリジン |
+| `TZ` | `UTC` | コンテナーのタイムゾーン |
+| `RUMECODE_DATA_DIR` | `./data` | ローカル実行時のデータディレクトリ |
+| `RUMECODE_DB_PATH` | `$RUMECODE_DATA_DIR/rumecode.db` | SQLiteデータベース |
+| `RUMECODE_MASTER_KEY_PATH` | `$RUMECODE_DATA_DIR/secrets/master.key` | 暗号化キーファイル |
+| `RUMECODE_RUNNER_URL` | `http://127.0.0.1:18082` | APIが使う内部ランナーURL |
+| `RUMECODE_API_INTERNAL_URL` | `http://127.0.0.1:18081` | Webプロキシが使うAPI URL |
+| `RUMECODE_WORKSPACE_ROOT` | `$RUMECODE_DATA_DIR/workspaces` | ランナーのプロジェクトルート |
+| `RUMECODE_TERMINAL_SHELL` | `/bin/bash` | ターミナルのシェル |
+| `RUMECODE_UPDATE_REPOSITORY` | `suzz-u/RumeCode` | アップデート確認・リリース用のGitHub `owner/name` |
 
-## Security notes
+## セキュリティ
 
-- API keys and custom header values are encrypted at rest with AES-256-GCM. The browser
-  only ever receives a masked suffix; keys never go to `/api/data/export`.
-- AI file tools never see `.env*` (except examples), private keys, `.ssh`, `.npmrc`,
-  cloud credentials, `secrets.*` and similar files, even if a project ignores file says
-  otherwise.
-- Commands and terminals run as an unprivileged user in a mount, PID, IPC and UTS
-  namespace with only the current project bind-mounted at `/workspace`, and
-  `/runner-secret` and `/secrets` masked.
-- API and runner require the internal service token; sessions are HTTP-only cookies.
+- APIキーとカスタムヘッダーの値はAES-256-GCMで保存時に暗号化されます。ブラウザーには
+  末尾だけが返り、`/api/data/export` にもキーは含まれません。
+- AIのファイルツールは、プロジェクトの ignore 設定に関係なく `.env*`（サンプルを除く）、
+  秘密鍵、`.ssh`、`.npmrc`、クラウド認証情報、`secrets.*` などを読み取れません。
+- コマンドとターミナルは非特権ユーザーとしてマウント・PID・IPC・UTS名前空間内で実行され、
+  現在のプロジェクトだけを `/workspace` にマウントし、`/runner-secret` と `/secrets` は隠されます。
+- APIとランナーはサービストークンを要求し、セッションはHTTP-only Cookieです。
 
-Please report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+脆弱性は [SECURITY.md](SECURITY.md) の手順で非公開に報告してください。
 
-## v0.1.0-alpha limitations
+## v0.1.0-alpha の制限事項
 
-- Manual checkpoints are markers only; automatic checkpoints before file edits are real.
-- `/compact` is informational; `/redo` is unavailable.
-- No push button — push from the terminal after reviewing changes.
-- Provider limits exist only for OpenKodo, DeepSeek and OpenRouter.
-- Monaco loads from jsDelivr (not fully offline yet).
-- Terminal WebSockets do not reconnect automatically.
-- Development server ports are not published by Compose; preview a URL manually in the
-  Web panel.
-- The portable edition needs Node.js 22.12+ on the host and network access on first run
-  to install dependencies. Its updater replaces application files only in packaged
-  portable releases; source checkouts are updated with git.
-- Command and terminal sandboxing in the portable edition requires Linux with
-  `bubblewrap`; on other systems only the file/chat features are available.
+- 手動チェックポイントはマーカーのみ。ファイル編集前の自動チェックポイントは実スナップショットです。
+- `/compact` は案内のみ、`/redo` は未実装です。
+- pushボタンはありません。変更を確認したらターミナルからpushします。
+- プロバイダー上限はOpenKodo・DeepSeek・OpenRouterのみ取得できます。
+- MonacoはjsDelivrから読み込むため完全オフラインではありません。
+- ターミナルのWebSocketは自動再接続しません。
+- Composeは開発サーバーのポートを公開しません。WebパネルにURLを入力してプレビューします。
+- ポータブル版はホストに Node.js 22.12以上が必要で、初回起動時に依存関係のインストールのため
+  ネットワーク接続を使います。アップデーターがアプリファイルを置き換えるのはポータブル版のみで、
+  ソース実行は git で更新します。
+- ポータブル版のコマンド・ターミナルのサンドボックスには Linux の `bubblewrap` が必要です。
+  それ以外の環境ではファイル・チャット機能のみ利用できます。
 
-See [PROGRESS.md](PROGRESS.md) for the complete, up-to-date list and next steps.
+最新の状況と既知の課題は [PROGRESS.md](PROGRESS.md) を参照してください。
 
-## Documentation
+## ドキュメント
 
-- [Setup guide](docs/en/setup.md)
-- [Portable edition and updates](docs/en/portable.md)
-- [Configuration](docs/en/configuration.md)
-- [Providers](docs/en/providers.md)
-- [Security](docs/en/security.md)
-- [Architecture](ARCHITECTURE.md)
-- [Roadmap](ROADMAP.md)
-- [Contributing](CONTRIBUTING.md)
-- [Progress / known gaps](PROGRESS.md)
-- [Changelog](CHANGELOG.md)
+- [セットアップガイド](docs/ja/setup.md)
+- [ポータブル版とアップデート](docs/ja/portable.md)
+- [設定](docs/ja/configuration.md)
+- [プロバイダー](docs/ja/providers.md)
+- [セキュリティ](docs/ja/security.md)
+- [アーキテクチャ](ARCHITECTURE.md)
+- [ロードマップ](ROADMAP.md)
+- [コントリビュート](CONTRIBUTING.md)
+- [進捗・既知の課題](PROGRESS.md)
+- [変更履歴](CHANGELOG.md)
 
-Japanese documentation: [README.ja.md](README.ja.md), [docs/ja/setup.md](docs/ja/setup.md).
+English documentation: [README.en.md](README.en.md), [docs/en/setup.md](docs/en/setup.md).
 
-## License
+## ライセンス
 
-MIT — see [LICENSE](LICENSE).
+MIT — [LICENSE](LICENSE) を参照してください。

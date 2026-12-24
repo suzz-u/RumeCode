@@ -142,7 +142,7 @@ project is built and tested.
 
 ### Repository files
 
-- [x] `README.md`, `README.ja.md`, `LICENSE` (MIT), `CHANGELOG.md`
+- [x] `README.md` (Japanese), `README.en.md` (English), `LICENSE` (MIT), `CHANGELOG.md`
 - [x] `ARCHITECTURE.md`, `SECURITY.md`, `CONTRIBUTING.md`, `AGENTS.md`, `ROADMAP.md`
 - [x] `docs/en` and `docs/ja` guides (setup, configuration, providers, security, portable)
 - [x] `examples` acceptance prompt

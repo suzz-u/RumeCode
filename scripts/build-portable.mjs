@@ -26,7 +26,7 @@ const ROOT_ENTRIES = [
   'tsconfig.json',
   '.env.example',
   'README.md',
-  'README.ja.md',
+  'README.en.md',
   'LICENSE',
   'CHANGELOG.md',
   'ARCHITECTURE.md',
