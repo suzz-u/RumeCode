@@ -1,0 +1,65 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build portable release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.30.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Check that the tag matches package.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          if [ "${GITHUB_REF_NAME}" != "v${VERSION}" ]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match package.json version v${VERSION}." >&2
+            exit 1
+          fi
+      - name: Install dependencies
+        run: pnpm install --no-frozen-lockfile
+      - name: Build Web UI
+        run: pnpm --filter @rumecode/web build
+      - name: Install zip
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends zip
+      - name: Build portable archives
+        run: node scripts/build-portable.mjs --out dist/portable
+      - name: Verify artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          ls -lh dist/portable
+          test -s dist/portable/rumecode-portable.tar.gz
+          test -s dist/portable/rumecode-portable.zip
+          test -s dist/portable/SHA256SUMS.txt
+          cat dist/portable/SHA256SUMS.txt
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create "${GITHUB_REF_NAME}" \
+            "dist/portable/rumecode-portable.tar.gz" \
+            "dist/portable/rumecode-portable.zip" \
+            "dist/portable/SHA256SUMS.txt" \
+            --title "RumeCode ${GITHUB_REF_NAME}" \
+            --generate-notes

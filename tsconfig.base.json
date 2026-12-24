@@ -1,0 +1,27 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "forceConsistentCasingInFileNames": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "noEmit": true,
+    "baseUrl": ".",
+    "paths": {
+      "@rumecode/shared": ["packages/shared/src/index.ts"],
+      "@rumecode/config": ["packages/config/src/index.ts"],
+      "@rumecode/database": ["packages/database/src/index.ts"],
+      "@rumecode/security": ["packages/security/src/index.ts"],
+      "@rumecode/permissions": ["packages/permissions/src/index.ts"],
+      "@rumecode/providers": ["packages/providers/src/index.ts"],
+      "@rumecode/tools": ["packages/tools/src/index.ts"],
+      "@rumecode/agent": ["packages/agent/src/index.ts"],
+      "@rumecode/i18n": ["packages/i18n/src/index.ts"],
+      "@rumecode/ui": ["packages/ui/src/index.ts"]
+    }
+  }
+}

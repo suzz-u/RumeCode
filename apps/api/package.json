@@ -1,0 +1,35 @@
+{
+  "name": "@rumecode/api",
+  "version": "0.1.0-alpha",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "start": "tsx src/server.ts",
+    "build": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.0.0",
+    "@fastify/cors": "^11.0.0",
+    "@fastify/rate-limit": "^10.0.0",
+    "@fastify/websocket": "^11.0.0",
+    "@rumecode/agent": "workspace:*",
+    "@rumecode/config": "workspace:*",
+    "@rumecode/database": "workspace:*",
+    "@rumecode/i18n": "workspace:*",
+    "@rumecode/permissions": "workspace:*",
+    "@rumecode/providers": "workspace:*",
+    "@rumecode/security": "workspace:*",
+    "@rumecode/shared": "workspace:*",
+    "@rumecode/tools": "workspace:*",
+    "drizzle-orm": "^0.45.4",
+    "fastify": "^5.12.10",
+    "tsx": "^4.20.0",
+    "ws": "^8.18.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.5.14"
+  }
+}
