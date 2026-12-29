@@ -7,16 +7,19 @@ project is built and tested.
 ## Current verification status
 
 - **Source implementation:** written in this workspace.
-- **Build / typecheck / lint / tests:** **not yet run here.** This workspace has no shell,
-  so `pnpm install`, `pnpm typecheck`, `pnpm build`, `pnpm lint` and `pnpm test` have not
-  been executed and their results are unknown.
-- **Lockfile:** `pnpm-lock.yaml` has not been generated yet. Dockerfiles use
-  `pnpm install --no-frozen-lockfile` until the lockfile is committed.
-- **Docker Compose:** not built or started yet. The `v0.1.0-alpha` acceptance scenario
-  (setup wizard → provider → project → AI builds a ToDo app) has **not** been executed.
-- **Portable edition:** the launcher, updater, portable builder and update check API/UI
-  are written, but the scripts have **not** been run here and no portable archive has
-  been built yet. CI includes syntax and staging checks for the portable scripts.
+- **Build / typecheck / lint / tests:** verified by GitHub Actions CI for commit
+  `9ffe8c9` (`pnpm install`, portable script checks, `pnpm typecheck`, `pnpm lint`,
+  `pnpm test`, `pnpm build`, local Monaco asset check and the Docker Compose smoke test
+  all passed). They could not be run directly in this workspace because it has no shell.
+- **Lockfile:** `pnpm-lock.yaml` has not been generated or committed yet. Dockerfiles
+  and CI still use `pnpm install --no-frozen-lockfile`.
+- **Docker Compose:** the CI smoke test built the images and verified `/health`, the Web
+  proxy and Monaco assets. The `v0.1.0-alpha` acceptance scenario (setup wizard →
+  provider → project → AI builds a ToDo app) has **not** been executed manually yet.
+- **Portable edition:** the Release workflow built `rumecode-portable.tar.gz`,
+  `rumecode-portable.zip` and `SHA256SUMS.txt` and published them in the
+  `v0.1.0-alpha` GitHub Release. The launcher and updater flows have not been exercised
+  end-to-end on Linux, macOS and Windows yet.
 - **Screenshots:** none yet; only add real screenshots after running the app.
 
 ## Implemented
@@ -287,9 +290,11 @@ project is built and tested.
 
 ## Known limitations and gaps (v0.1.0-alpha)
 
-- `pnpm-lock.yaml` is not committed yet; Docker builds use `--no-frozen-lockfile`.
-- No tests or build results have been observed yet. Typecheck/build/lint errors may still
-  exist; fix them before tagging a release.
+- `pnpm-lock.yaml` is not committed yet; Docker builds and CI use `--no-frozen-lockfile`.
+- CI typecheck, lint, unit tests, production Web build, Monaco asset check and the Docker
+  Compose smoke test passed on GitHub Actions for commit `9ffe8c9`; these commands could
+  not be run directly in this workspace (no shell), and live provider/manual acceptance
+  checks are still unverified.
 - The local Monaco asset preparation (`apps/web/scripts/prepare-monaco.mjs`), the
   `/monaco/vs` static route and the editor Retry UI have not been executed in this
   workspace (no shell); CI checks that the copied assets exist in the build and portable
@@ -374,14 +379,18 @@ project is built and tested.
 - Project permissions can only tighten the global policy. The project permissions API
   and editor have not been executed in this workspace (no shell); typecheck/build and a
   live save round-trip remain to be verified.
-- No workflow run results from GitHub Actions have been observed in this workspace.
+- GitHub Actions CI checks, Docker Compose smoke test and the Release workflow passed
+  for commit `9ffe8c9`; the `v0.1.0-alpha` GitHub Release is published with the two
+  portable archives and `SHA256SUMS.txt`.
 - The bubblewrap sandbox requires Linux user namespaces; Compose grants
   `seccomp:unconfined` to the runner so `bwrap` can create namespaces inside Docker.
   If the host blocks unprivileged user namespaces, commands fail with
   `SANDBOX_UNAVAILABLE` instead of running on the host.
-- Portable edition scripts have not been executed yet in this workspace. The portable
-  builder's `.zip` output needs `zip` on Unix or `tar.exe` on Windows (the Release
-  workflow installs `zip`); `.tar.gz` is always produced when `tar` is available.
+- Portable edition scripts are checked in CI and the Release workflow produced the
+  archives, but the launchers/updater have not been exercised end-to-end in this
+  workspace or on Windows/macOS yet. The portable builder's `.zip` output needs `zip` on
+  Unix or `tar.exe` on Windows (the Release workflow installs `zip`); `.tar.gz` is always
+  produced when `tar` is available.
 - The portable edition requires Node.js 22.12+ on the host and network access on first
   run for `pnpm install` (pnpm, Corepack or npx is used). There is no bundled Node
   runtime in the archives yet, although the launchers already prefer `node/` when
@@ -389,31 +398,28 @@ project is built and tested.
 - Portable command and terminal execution needs Linux with `bubblewrap`. On macOS and
   Windows those features return `SANDBOX_UNAVAILABLE` (no host fallback); use Docker
   Compose with Linux containers for full execution there.
-- Update checks only work against a public GitHub repository (no token is sent). No
-  release has been published yet, so the default `suzz-u/RumeCode` repository will
-  report "no published release found" until the first tagged release is created.
+- Update checks only work against a public GitHub repository (no token is sent). The
+  `v0.1.0-alpha` release is published on `suzz-u/RumeCode`, so update checks can find it.
 - In-app update checks never download or install anything. Updating a packaged
   portable release requires stopping RumeCode and running `start.sh --update` /
   `start.cmd --update`; source checkouts and Docker use `git pull`. The updater keeps
   `data/` and warns (rather than failing) when a release has no `SHA256SUMS.txt`.
-- The Release workflow and portable updater have not been tested end-to-end with two
-  real GitHub releases yet.
+- The Release workflow published its first real release (`v0.1.0-alpha`), but the
+  portable updater's `--update` flow has not been tested end-to-end with two real GitHub
+  releases yet.
 
 ## Next steps
 
 1. Run `pnpm install` on a machine with a shell and commit the generated lockfile.
-2. Run and fix `pnpm typecheck`, `pnpm lint`, `pnpm test` and `pnpm build`.
-3. Update the Dockerfiles to use `--frozen-lockfile` once the lockfile exists.
-4. Build and start with `docker compose up -d --build`, then run the setup wizard and
-   complete the acceptance scenario: add a BYOK provider → create a project → ask the
-   agent to build a working ToDo app → use the preview/terminal → verify restore.
-5. Verify `bubblewrap` works inside the runner container; capture real screenshots.
-6. Test the portable launcher from a source checkout (`node portable/start.mjs`,
-   `node portable/start.mjs --check-update`), then build and test a portable archive
-   (`node scripts/build-portable.mjs`) on Linux, macOS and Windows, including the
-   first-run install and the `--update` flow against two real releases.
-7. Add Playwright E2E coverage for setup/login, project creation, file editing and chat.
-8. Address the limitations above (redo stack).
-9. Publish docs/screenshots and cut the `v0.1.0-alpha` release (tag `v0.1.0-alpha`) so
-   the Release workflow publishes the first portable archives and the in-app update
-   check can find a release.
+2. Run `pnpm typecheck`, `pnpm lint`, `pnpm test` and `pnpm build` locally as well as in
+   CI, then update the Dockerfiles to use `--frozen-lockfile` once the lockfile exists.
+3. Run the acceptance scenario locally: add a BYOK provider → create a project → ask
+   the agent to build a working ToDo app → use the preview/terminal → verify restore.
+4. Verify `bubblewrap` works inside the runner container and locally; capture real
+   screenshots.
+5. Test the portable launcher from a source checkout (`node portable/start.mjs`,
+   `node portable/start.mjs --check-update`), then test the published `v0.1.0-alpha`
+   archive on Linux, macOS and Windows, including first-run install and the `--update`
+   flow against a second real release.
+6. Add Playwright E2E coverage for setup/login, project creation, file editing and chat.
+7. Address the limitations above (redo stack) and publish docs/screenshots.
