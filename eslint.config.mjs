@@ -28,7 +28,7 @@ export default tseslint.config(
         'warn',
         { argsIgnorePattern: '^_', varsIgnorePattern: '^_', caughtErrors: 'none' },
       ],
-      'no-constant-condition': ['error', { checkLoops: 'exceptWhileTrue' }],
+      'no-constant-condition': ['error', { checkLoops: 'none' }],
     },
   },
   {
