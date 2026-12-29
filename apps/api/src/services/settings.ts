@@ -3,8 +3,21 @@ import { DEFAULT_SETTINGS, type Settings } from '@rumecode/shared';
 import { settings as settingsTable, type RumeDatabase } from '@rumecode/database';
 import { ApiError } from '../lib/errors';
 
-function sameTypeAsDefault(value: unknown, fallback: unknown): boolean {
-  if (fallback === null) return value === null || typeof value === 'string';
+const NULLABLE_NUMBER_SETTINGS = new Set<keyof Settings>([
+  'maxTokenBudget',
+  'maxCostUsd',
+  'monthlyCostBudgetUsd',
+]);
+
+function matchesSettingType(key: keyof Settings, value: unknown): boolean {
+  const fallback = DEFAULT_SETTINGS[key];
+  if (fallback === null) {
+    if (value === null) return true;
+    if (NULLABLE_NUMBER_SETTINGS.has(key)) {
+      return typeof value === 'number' && Number.isFinite(value);
+    }
+    return typeof value === 'string';
+  }
   return typeof value === typeof fallback;
 }
 
@@ -22,8 +35,7 @@ export function getSettings(db: RumeDatabase): Settings {
   for (const key of Object.keys(DEFAULT_SETTINGS) as (keyof Settings)[]) {
     if (!values.has(key)) continue;
     const candidate = values.get(key);
-    const fallback = DEFAULT_SETTINGS[key];
-    if (sameTypeAsDefault(candidate, fallback)) merged[key] = candidate;
+    if (matchesSettingType(key, candidate)) merged[key] = candidate;
   }
   return merged as unknown as Settings;
 }

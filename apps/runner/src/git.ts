@@ -69,11 +69,8 @@ async function runGit(
       stdout ||
       (failed.killed ? 'The Git command timed out.' : failed.message) ||
       'Git command failed.';
-    throw new RunnerError(
-      400,
-      'GIT_FAILED',
-      message.slice(0, 4000),
-    );
+    const sanitized = message.replace(/(https?:\/\/)[^\s/@]+@/gi, '$1***@');
+    throw new RunnerError(400, 'GIT_FAILED', sanitized.slice(0, 4000));
   }
 }
 
@@ -118,6 +115,7 @@ export interface GitStatusResult {
   upstream: string | null;
   ahead: number;
   behind: number;
+  unpushed: number;
   changes: GitChange[];
 }
 
@@ -129,6 +127,7 @@ export interface GitNotRepositoryResult {
   upstream: null;
   ahead: 0;
   behind: 0;
+  unpushed: 0;
   changes: GitChange[];
 }
 
@@ -219,6 +218,33 @@ function parsePorcelain(statusOutput: string): {
   return { branchLine, changes };
 }
 
+async function countUnpushedCommits(projectRoot: string, branch: string): Promise<number> {
+  const parseCount = (output: string): number => {
+    const value = Number.parseInt(output.trim(), 10);
+    return Number.isFinite(value) && value > 0 ? value : 0;
+  };
+  try {
+    await runGit(
+      projectRoot,
+      ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`],
+      { projectRoot },
+    );
+    const result = await runGit(
+      projectRoot,
+      ['rev-list', '--count', `refs/remotes/origin/${branch}..HEAD`],
+      { projectRoot },
+    );
+    return parseCount(result.stdout);
+  } catch {
+    try {
+      const result = await runGit(projectRoot, ['rev-list', '--count', 'HEAD'], { projectRoot });
+      return parseCount(result.stdout);
+    } catch {
+      return 0;
+    }
+  }
+}
+
 export async function gitStatus(
   workspaceRoot: string,
   projectId: string,
@@ -233,6 +259,7 @@ export async function gitStatus(
       upstream: null,
       ahead: 0,
       behind: 0,
+      unpushed: 0,
       changes: [],
     };
   }
@@ -259,9 +286,14 @@ export async function gitStatus(
       behind: 0,
     };
   }
+  let unpushed = branchInfo.upstream ? branchInfo.ahead : 0;
+  if (!branchInfo.upstream && !branchInfo.initial && !branchInfo.detached && branchInfo.branch) {
+    unpushed = await countUnpushedCommits(projectRoot, branchInfo.branch);
+  }
   return {
     isRepo: true,
     ...branchInfo,
+    unpushed,
     changes: parsed.changes,
   };
 }
@@ -412,6 +444,206 @@ export async function gitCommit(
   });
 }
 
+export interface GitPushResult {
+  branch: string;
+  pushed: number;
+  upstream: string;
+}
+
+export async function gitPush(
+  workspaceRoot: string,
+  projectId: string,
+): Promise<GitPushResult> {
+  const projectRoot = await ensureProjectDirectory(workspaceRoot, validateProjectId(projectId));
+  return withProjectLock(projectId, async () => {
+    await requireGitRepository(projectRoot);
+    const status = await gitStatus(workspaceRoot, projectId);
+    if (!status.isRepo) {
+      throw new RunnerError(400, 'NOT_A_GIT_REPO', 'This project is not a Git repository.');
+    }
+    if (status.detached || !status.branch) {
+      throw new RunnerError(
+        400,
+        'GIT_DETACHED_HEAD',
+        'Cannot push from a detached HEAD. Switch to a branch first.',
+      );
+    }
+    const branch = status.branch;
+    if (branch.startsWith('-') || !/^[A-Za-z0-9._/@{}~^+-]{1,200}$/.test(branch)) {
+      throw new RunnerError(400, 'INVALID_BRANCH', 'The current branch name cannot be pushed.');
+    }
+    if (status.initial) {
+      throw new RunnerError(400, 'GIT_NO_COMMITS', 'There are no commits to push.');
+    }
+    if (status.unpushed <= 0) {
+      throw new RunnerError(400, 'GIT_NOTHING_TO_PUSH', 'There are no unpushed commits.');
+    }
+    const pushed = status.unpushed;
+    let upstream = status.upstream;
+    let args: string[];
+    if (upstream) {
+      args = ['push'];
+      try {
+        const remote = (
+          await runGit(projectRoot, ['config', '--get', `branch.${branch}.remote`], {
+            projectRoot,
+          })
+        ).stdout.trim();
+        const merge = (
+          await runGit(projectRoot, ['config', '--get', `branch.${branch}.merge`], {
+            projectRoot,
+          })
+        ).stdout.trim();
+        if (remote && merge) args = ['push', remote, `HEAD:${merge}`];
+      } catch {
+        // Fall back to the configured upstream when branch config cannot be read.
+      }
+    } else {
+      try {
+        await runGit(projectRoot, ['remote', 'get-url', 'origin'], { projectRoot });
+      } catch {
+        throw new RunnerError(
+          400,
+          'GIT_NO_ORIGIN',
+          'No origin remote is configured for this repository.',
+        );
+      }
+      args = ['push', '--set-upstream', 'origin', 'HEAD'];
+      upstream = `origin/${branch}`;
+    }
+    await runGit(projectRoot, args, { projectRoot, timeoutMs: 5 * 60 * 1000 });
+    return { branch, pushed, upstream };
+  });
+}
+
+export interface GitPullResult {
+  branch: string;
+  pulled: number;
+  upstream: string;
+}
+
+function mapPullError(error: unknown): unknown {
+  if (!(error instanceof RunnerError)) return error;
+  const message = error.message;
+  if (
+    /not possible to fast-forward|cannot fast-forward|can't be fast-forwarded|cannot be fast-forwarded|diverging branches/i.test(
+      message,
+    )
+  ) {
+    return new RunnerError(
+      400,
+      'GIT_NOT_FAST_FORWARD',
+      'The local branch and its upstream have diverged. Fast-forward is not possible; merge or rebase manually.',
+    );
+  }
+  if (/would be overwritten by merge|Please commit your changes or stash them/i.test(message)) {
+    return new RunnerError(
+      400,
+      'GIT_DIRTY_WORKTREE',
+      'Commit or stash local changes before pulling.',
+    );
+  }
+  if (
+    /no tracking information|couldn't find remote ref|no such remote ref|does not match the name of your current branch/i.test(
+      message,
+    )
+  ) {
+    return new RunnerError(
+      400,
+      'GIT_NO_UPSTREAM',
+      'No upstream branch is configured for the current branch, or it was not found on the remote.',
+    );
+  }
+  return error;
+}
+
+function hasUncommittedChanges(changes: GitChange[]): boolean {
+  return changes.some((change) => {
+    if (!change.untracked) return true;
+    // RumeCode creates `.rumecode/` in every project workspace; untracked metadata there
+    // must not prevent pulling when the repository does not track it.
+    return (
+      change.path !== '.rumecode' &&
+      change.path !== '.rumecode/' &&
+      !change.path.startsWith('.rumecode/')
+    );
+  });
+}
+
+export async function gitPull(
+  workspaceRoot: string,
+  projectId: string,
+): Promise<GitPullResult> {
+  const projectRoot = await ensureProjectDirectory(workspaceRoot, validateProjectId(projectId));
+  return withProjectLock(projectId, async () => {
+    await requireGitRepository(projectRoot);
+    const status = await gitStatus(workspaceRoot, projectId);
+    if (!status.isRepo) {
+      throw new RunnerError(400, 'NOT_A_GIT_REPO', 'This project is not a Git repository.');
+    }
+    if (status.detached || !status.branch) {
+      throw new RunnerError(
+        400,
+        'GIT_DETACHED_HEAD',
+        'Cannot pull from a detached HEAD. Switch to a branch first.',
+      );
+    }
+    const branch = status.branch;
+    const upstream = status.upstream;
+    if (!upstream) {
+      throw new RunnerError(
+        400,
+        'GIT_NO_UPSTREAM',
+        'No upstream branch is configured for the current branch.',
+      );
+    }
+    if (hasUncommittedChanges(status.changes)) {
+      throw new RunnerError(
+        400,
+        'GIT_DIRTY_WORKTREE',
+        'Commit or stash local changes before pulling.',
+      );
+    }
+    if (status.behind <= 0) {
+      throw new RunnerError(400, 'GIT_NOTHING_TO_PULL', 'There are no incoming commits to pull.');
+    }
+    if (status.ahead > 0) {
+      throw new RunnerError(
+        400,
+        'GIT_NOT_FAST_FORWARD',
+        'The local branch and its upstream have diverged. Fast-forward is not possible; merge or rebase manually.',
+      );
+    }
+    const before = (await runGit(projectRoot, ['rev-parse', 'HEAD'], { projectRoot })).stdout.trim();
+    try {
+      await runGit(projectRoot, ['pull', '--ff-only', '--no-rebase'], {
+        projectRoot,
+        timeoutMs: 5 * 60 * 1000,
+      });
+    } catch (error) {
+      throw mapPullError(error);
+    }
+    let pulled = status.behind;
+    try {
+      const after = (await runGit(projectRoot, ['rev-parse', 'HEAD'], { projectRoot })).stdout.trim();
+      if (before === after) {
+        pulled = 0;
+      } else {
+        const count = (
+          await runGit(projectRoot, ['rev-list', '--count', `${before}..${after}`], {
+            projectRoot,
+          })
+        ).stdout.trim();
+        const parsed = Number.parseInt(count, 10);
+        if (Number.isFinite(parsed) && parsed >= 0) pulled = parsed;
+      }
+    } catch {
+      // Keep the number of incoming commits observed before the pull when the count cannot be read.
+    }
+    return { branch, pulled, upstream };
+  });
+}
+
 export interface GitBranchInfo {
   name: string;
   current: boolean;
@@ -421,7 +653,7 @@ export interface GitBranchInfo {
 export async function gitBranch(
   workspaceRoot: string,
   projectId: string,
-  input: { action?: 'list' | 'create' | 'switch'; name?: string },
+  input: { action?: 'list' | 'create' | 'switch' | 'delete'; name?: string },
 ): Promise<{ branches?: GitBranchInfo[]; branch?: string }> {
   const projectRoot = await ensureProjectDirectory(workspaceRoot, validateProjectId(projectId));
   const action = input.action ?? 'list';
@@ -449,8 +681,49 @@ export async function gitBranch(
   return withProjectLock(projectId, async () => {
     await requireGitRepository(projectRoot);
     await runGit(projectRoot, ['check-ref-format', '--branch', name], { projectRoot });
-    if (action === 'create') await runGit(projectRoot, ['branch', name], { projectRoot });
-    else if (action === 'switch') await runGit(projectRoot, ['switch', name], { projectRoot });
+    if (action === 'create') {
+      await runGit(projectRoot, ['branch', name], { projectRoot });
+      return { branch: name };
+    }
+    if (action === 'switch') {
+      await runGit(projectRoot, ['switch', name], { projectRoot });
+      return { branch: name };
+    }
+    let currentBranch: string | null = null;
+    try {
+      currentBranch =
+        (
+          await runGit(projectRoot, ['symbolic-ref', '--short', 'HEAD'], { projectRoot })
+        ).stdout.trim() || null;
+    } catch {
+      currentBranch = null;
+    }
+    if (currentBranch === name) {
+      throw new RunnerError(
+        400,
+        'GIT_CANNOT_DELETE_CURRENT_BRANCH',
+        'Cannot delete the branch currently checked out. Switch to another branch first.',
+      );
+    }
+    try {
+      await runGit(projectRoot, ['show-ref', '--verify', '--quiet', `refs/heads/${name}`], {
+        projectRoot,
+      });
+    } catch {
+      throw new RunnerError(400, 'GIT_BRANCH_NOT_FOUND', 'Branch was not found.');
+    }
+    try {
+      await runGit(projectRoot, ['branch', '-d', name], { projectRoot });
+    } catch (error) {
+      if (error instanceof RunnerError && /not fully merged/i.test(error.message)) {
+        throw new RunnerError(
+          400,
+          'GIT_BRANCH_NOT_MERGED',
+          'The branch is not fully merged. Merge it before deleting.',
+        );
+      }
+      throw error;
+    }
     return { branch: name };
   });
 }

@@ -34,10 +34,18 @@ export async function registerTerminalRoutes(
     const query = request.query as Record<string, unknown>;
     const projectId = queryValue(query.projectId);
     const cwd = queryValue(query.cwd);
+    const terminalId = queryValue(query.terminalId);
+    const sinceRaw = queryValue(query.since);
     if (!projectId) {
       browserSocket.close(4400, 'projectId is required');
       return;
     }
+    if (terminalId !== undefined && !/^[A-Za-z0-9._-]{1,128}$/.test(terminalId)) {
+      browserSocket.close(4400, 'Invalid terminalId');
+      return;
+    }
+    const since =
+      sinceRaw !== undefined && /^\d{1,12}$/.test(sinceRaw) ? Number(sinceRaw) : undefined;
     try {
       context.projects.get(projectId);
     } catch (error) {
@@ -46,7 +54,7 @@ export async function registerTerminalRoutes(
       return;
     }
 
-    const url = context.runner.terminalWebSocketUrl(projectId, cwd);
+    const url = context.runner.terminalWebSocketUrl(projectId, cwd, terminalId, since);
     let runnerSocket: WsWebSocket;
     try {
       runnerSocket = new WsWebSocket(url, {

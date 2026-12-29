@@ -18,13 +18,14 @@ your own machine or server.
   persistent approvals, budget and loop limits, automatic retries before output, and
   conversation summarization for long chats.
 - **Real project workspace** — create projects, clone public Git repositories or import
-  ZIP archives; browse, edit, upload, rename and search files with Monaco, previews and
-  diffs.
+  ZIP archives; browse, edit, upload, rename and search files with a locally served
+  Monaco editor, previews and diffs.
 - **Safe execution** — commands and terminals run in a `bubblewrap` sandbox with only
   the current project mounted at `/workspace`, plus secret files hidden from AI tools.
   If isolation is unavailable, execution fails instead of falling back to the host.
-- **Checkpoints** — automatic snapshots before AI file edits, conflict-preserving
-  restore, and a checkpoint timeline per project.
+- **Checkpoints** — automatic snapshots before AI file edits and full manual snapshots,
+  with a restore preview and conflict-preserving restore that keeps files you changed
+  after the snapshot. A checkpoint timeline is available per project.
 - **Chat experience** — streaming responses and reasoning, tool-call cards, approval
   prompts, tasks, attachments (images/text), `@file` / `@folder` / `@git` /
   `@terminal` / `@selection` mentions and slash commands.
@@ -34,8 +35,10 @@ your own machine or server.
 - **Localized UI** — English and Japanese, dark by default with light/system themes.
 - **Usage dashboard** — tokens, estimated cost, success rate, latency, speed, TTFT,
   daily chart, per-model/provider/project breakdowns, recent requests and CSV/JSON
-  export. Provider limits are shown only where the provider exposes an official
-  endpoint (OpenKodo, DeepSeek, OpenRouter).
+  export. An optional monthly cost budget shows the month's usage in the Usage dialog
+  and status bar, with warnings at 80% and a limit-reached state at 100% (measured and
+  estimated costs are summed). Provider limits are shown only where the provider
+  exposes an official endpoint (OpenKodo, DeepSeek, OpenRouter).
 
 ## Quick start (Docker Compose)
 
@@ -196,12 +199,16 @@ Please report vulnerabilities privately as described in [SECURITY.md](SECURITY.m
 
 ## v0.1.0-alpha limitations
 
-- Manual checkpoints are markers only; automatic checkpoints before file edits are real.
-- `/compact` is informational; `/redo` is unavailable.
-- No push button — push from the terminal after reviewing changes.
+- Checkpoints capture file operations only, not shell commands or Git operations. Manual
+  snapshot restore protects changes made through the file UI; edits made from a terminal
+  or external commands are not tracked as user edits.
+- `/redo` is unavailable.
+- Push and Pull are manual only (no force push; Pull is fast-forward only and requires a
+  clean worktree). Authentication uses the repository's configured Git credentials or
+  remote URL, and authentication errors are shown as-is in the Push/Pull error toast.
 - Provider limits exist only for OpenKodo, DeepSeek and OpenRouter.
-- Monaco loads from jsDelivr (not fully offline yet).
-- Terminal WebSockets do not reconnect automatically.
+- Terminals reconnect automatically within a 60-second grace period and resume the
+  same session. If the runner itself restarts, terminal processes end.
 - Development server ports are not published by Compose; preview a URL manually in the
   Web panel.
 - The portable edition needs Node.js 22.12+ on the host and network access on first run

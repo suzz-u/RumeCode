@@ -17,6 +17,7 @@ import { parseBody, queryString } from '../lib/http';
 import { mapMessageRow, mapToolCallRow } from '../services/agent-context';
 import { getSettings, updateSettings, validateSettingsTimezone } from '../services/settings';
 import {
+  parseUsageOffset,
   parseUsageRange,
   usageRecordsToCsv,
   type UsageFilters,
@@ -36,6 +37,8 @@ function mapTask(row: typeof tasksTable.$inferSelect): TaskDto {
 }
 
 function mapCheckpoint(row: typeof checkpointsTable.$inferSelect): CheckpointDto {
+  const rawKind = row.kind;
+  const kind = rawKind === 'snapshot' || rawKind === 'changes' ? rawKind : null;
   return {
     id: row.id,
     projectId: row.projectId,
@@ -44,6 +47,9 @@ function mapCheckpoint(row: typeof checkpointsTable.$inferSelect): CheckpointDto
     label: row.label,
     createdAt: row.createdAt,
     restoredAt: row.restoredAt,
+    kind,
+    fileCount: row.fileCount,
+    totalBytes: row.totalBytes,
   };
 }
 
@@ -53,25 +59,31 @@ export async function registerSystemRoutes(
 ): Promise<void> {
   app.get('/api/usage', async (request) => {
     const range = parseUsageRange(queryString(request, 'range'));
+    const offset = parseUsageOffset(queryString(request, 'offset'));
     const filters: UsageFilters = {
       projectId: queryString(request, 'projectId'),
       providerId: queryString(request, 'providerId'),
       modelId: queryString(request, 'modelId'),
     };
-    return context.usage.dashboard(range, filters);
+    return context.usage.dashboard(range, filters, offset);
+  });
+
+  app.get('/api/usage/monthly', async () => {
+    return context.usage.monthlyUsage();
   });
 
   app.get('/api/usage/export', async (request, reply) => {
     const range = parseUsageRange(queryString(request, 'range'));
+    const offset = parseUsageOffset(queryString(request, 'offset'));
     const format = queryString(request, 'format') === 'json' ? 'json' : 'csv';
     const filters: UsageFilters = {
       projectId: queryString(request, 'projectId'),
       providerId: queryString(request, 'providerId'),
       modelId: queryString(request, 'modelId'),
     };
-    const records = context.usage.records(range, filters);
+    const records = context.usage.records(range, filters, offset);
     if (format === 'json') {
-      const dashboard = context.usage.dashboard(range, filters);
+      const dashboard = context.usage.dashboard(range, filters, offset);
       await reply
         .header('content-type', 'application/json; charset=utf-8')
         .header('content-disposition', 'attachment; filename="rumecode-usage.json"')

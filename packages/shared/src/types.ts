@@ -3,6 +3,8 @@ import type {
   Locale,
   PermissionDecision,
   PermissionKey,
+  ProjectIgnoreFilePath,
+  ProjectInstructionFilePath,
   ProviderAdapterKind,
   ProviderPresetId,
   ThemePreference,
@@ -227,6 +229,7 @@ export interface Settings {
   maxRuntimeMs: number;
   maxTokenBudget: number | null;
   maxCostUsd: number | null;
+  monthlyCostBudgetUsd: number | null;
   maxConsecutiveErrors: number;
   loopDetectionThreshold: number;
   autoSummarize: boolean;
@@ -270,6 +273,7 @@ export const DEFAULT_SETTINGS: Settings = {
   maxRuntimeMs: 10 * 60 * 1000,
   maxTokenBudget: null,
   maxCostUsd: null,
+  monthlyCostBudgetUsd: null,
   maxConsecutiveErrors: 3,
   loopDetectionThreshold: 3,
   autoSummarize: true,
@@ -381,16 +385,46 @@ export interface ChatSummaryDto {
   title: string;
   mode: AgentMode;
   modelId: string | null;
+  maxCostUsd: number | null;
   pinned: boolean;
   parentId: string | null;
   status: ChatStatus;
   summary: string | null;
+  summaryThroughMessageId: string | null;
   errorCode: string | null;
   errorMessage: string | null;
   createdAt: number;
   updatedAt: number;
   lastMessagePreview?: string | null;
   messageCount?: number;
+}
+
+export interface ChatCompactResult {
+  summary: string;
+  summaryThroughMessageId: string;
+  compactedMessages: number;
+  updatedAt: number;
+}
+
+export type ProjectPermissionsFileError = 'invalid_json' | 'invalid_schema';
+
+export interface ProjectPermissionsDto {
+  globalPolicy: PermissionMap;
+  projectOverrides: Partial<PermissionMap>;
+  effectivePolicy: PermissionMap;
+  fileError: ProjectPermissionsFileError | null;
+}
+
+export interface ProjectIgnoreFileDto {
+  path: ProjectIgnoreFilePath;
+  exists: boolean;
+  content: string;
+}
+
+export interface ProjectInstructionFileDto {
+  path: ProjectInstructionFilePath;
+  exists: boolean;
+  content: string;
 }
 
 export interface TaskDto {
@@ -404,6 +438,36 @@ export interface TaskDto {
   updatedAt: number;
 }
 
+export type CheckpointKind = 'snapshot' | 'changes';
+
+export interface CheckpointConflictDto {
+  path: string;
+  reason: string;
+}
+
+export interface CheckpointRestoreDto {
+  restoredFiles: number;
+  conflicts: CheckpointConflictDto[];
+}
+
+export type CheckpointFileChange = 'added' | 'modified' | 'deleted';
+
+export interface CheckpointPreviewFileDto {
+  path: string;
+  change: CheckpointFileChange;
+  conflict: boolean;
+  reason: string | null;
+}
+
+export interface CheckpointPreviewDto {
+  checkpointId: string;
+  kind: 'snapshot' | 'changes' | 'empty';
+  hasChanges: boolean;
+  filesToRestore: number;
+  files: CheckpointPreviewFileDto[];
+  conflicts: CheckpointConflictDto[];
+}
+
 export interface CheckpointDto {
   id: string;
   projectId: string;
@@ -412,6 +476,9 @@ export interface CheckpointDto {
   label: string;
   createdAt: number;
   restoredAt: number | null;
+  kind: CheckpointKind | null;
+  fileCount: number | null;
+  totalBytes: number | null;
 }
 
 export interface AgentRunDto {
@@ -526,13 +593,24 @@ export type UsageRange = 'today' | '7d' | '30d' | 'all';
 
 export interface UsageDashboardDto {
   range: UsageRange;
+  offset: number;
   since: number | null;
+  periodStart: number | null;
+  periodEnd: number | null;
+  canGoNext: boolean;
   totals: UsageTotals;
   daily: UsageBucket[];
   byModel: UsageBreakdown[];
   byProvider: UsageBreakdown[];
   byProject: UsageBreakdown[];
   recent: UsageRecordDto[];
+}
+
+export interface MonthlyUsageDto {
+  monthStart: number;
+  costUsd: number;
+  requests: number;
+  estimatedRequests: number;
 }
 
 export interface UpdateAssetDto {
@@ -568,6 +646,15 @@ export interface AuthUserDto {
   username: string;
 }
 
+export interface AuthSessionDto {
+  id: string;
+  userAgent: string | null;
+  createdAt: number;
+  lastSeenAt: number;
+  expiresAt: number;
+  current: boolean;
+}
+
 export interface ApiErrorPayload {
   error: {
     code: string;
@@ -597,6 +684,7 @@ export interface GitStatusDto {
   upstream: string | null;
   ahead: number;
   behind: number;
+  unpushed: number;
   changes: GitChangeDto[];
 }
 
@@ -605,6 +693,22 @@ export interface GitCommitDto {
   author: string;
   date: string;
   subject: string;
+}
+
+export interface GitCommitMessageDto {
+  message: string;
+}
+
+export interface GitPushResultDto {
+  branch: string;
+  pushed: number;
+  upstream: string;
+}
+
+export interface GitPullResultDto {
+  branch: string;
+  pulled: number;
+  upstream: string;
 }
 
 export interface GitBranchDto {
@@ -620,6 +724,13 @@ export type AgentStreamEvent =
       errorCode?: string | null;
       errorMessage?: string | null;
       runId?: string | null;
+    }
+  | {
+      type: 'chat.compacted';
+      summary: string;
+      summaryThroughMessageId: string;
+      compactedMessages: number;
+      updatedAt: number;
     }
   | { type: 'message.created'; message: MessageDto }
   | { type: 'message.delta'; messageId: string; delta: string }

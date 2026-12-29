@@ -3,6 +3,8 @@
 import * as React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
+  AlertTriangle,
+  Coins,
   GitBranch,
   PanelBottom,
   PanelLeft,
@@ -10,12 +12,17 @@ import {
 } from 'lucide-react';
 import { Button, Tooltip } from '@rumecode/ui';
 import { useAppSettings } from '@/context/app-settings';
+import { useMonthlyUsage } from '@/hooks/use-monthly-usage';
 import { api } from '@/lib/api';
 import {
   formatCompactNumber,
   formatCost,
   formatDuration,
 } from '@/lib/format';
+import {
+  evaluateMonthlyBudget,
+  formatBudgetPercent,
+} from '@/lib/monthly-budget';
 import { useLiveStore } from '@/store/live';
 import { useUiStore } from '@/store/ui';
 
@@ -93,11 +100,22 @@ export function StatusBar({ isMobile = false }: { isMobile?: boolean }) {
     staleTime: 10_000,
     retry: false,
   });
+  const monthlyUsageQuery = useMonthlyUsage(
+    settings.monthlyCostBudgetUsd !== null,
+    60_000,
+  );
 
   const chat = chatQuery.data;
   const models = modelsQuery.data?.models ?? [];
   const projects = projectsQuery.data?.projects ?? [];
   const project = projects.find((item) => item.id === chat?.projectId) ?? null;
+  const monthlyBudget =
+    monthlyUsageQuery.data && settings.monthlyCostBudgetUsd !== null
+      ? evaluateMonthlyBudget(
+          monthlyUsageQuery.data.costUsd,
+          settings.monthlyCostBudgetUsd,
+        )
+      : null;
   const effectiveModelId =
     chat?.modelId ?? project?.defaultModelId ?? settings.defaultModelId;
   const effectiveModel =
@@ -247,6 +265,39 @@ export function StatusBar({ isMobile = false }: { isMobile?: boolean }) {
         <span className="shrink-0" title={t('layout.cost')}>
           {t('layout.cost')} {formatCost(costUsd, locale)}
         </span>
+        {monthlyBudget ? (
+          <span
+            className={`flex shrink-0 items-center gap-1 ${
+              monthlyBudget.level === 'limit'
+                ? 'text-destructive'
+                : monthlyBudget.level === 'warning'
+                  ? 'text-warning'
+                  : 'text-muted'
+            }`}
+            title={t('usage.monthlyBudgetNote')}
+          >
+            {monthlyBudget.level === 'ok' ? (
+              <Coins className="size-3 shrink-0" />
+            ) : (
+              <AlertTriangle className="size-3 shrink-0" />
+            )}
+            <span>
+              {t(
+                monthlyBudget.level === 'limit'
+                  ? 'usage.monthlyBudgetLimit'
+                  : monthlyBudget.level === 'warning'
+                    ? 'usage.monthlyBudgetWarning'
+                    : 'usage.monthlyBudget',
+              )}{' '}
+              {t('usage.monthlyBudgetUsage', {
+                used: formatCost(monthlyBudget.costUsd, locale),
+                limit: formatCost(monthlyBudget.budgetUsd, locale),
+                percent: formatBudgetPercent(monthlyBudget.percent),
+              })}{' '}
+              · {t('usage.monthlyBudgetEstimatedTag')}
+            </span>
+          </span>
+        ) : null}
       </div>
     </footer>
   );

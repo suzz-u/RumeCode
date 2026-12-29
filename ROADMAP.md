@@ -31,8 +31,7 @@ Core self-hosted agent experience:
   installation is required, and add a checksum/signature check for Docker images.
 - Add Playwright E2E tests for setup/login, projects, file editing, chat streaming,
   approvals, checkpoints and usage.
-- Add a real manual compact endpoint (`/compact`) and redo stack.
-- Snapshot manual checkpoints (not only automatic pre-edit checkpoints).
+- Add a redo stack.
 
 ## Beta
 
@@ -40,17 +39,13 @@ Core self-hosted agent experience:
   resource limits, clearer sandbox diagnostics.
 - **Providers:** richer capability handling for model discovery; additional
   official quota adapters with honest "unavailable" states for the rest.
-- **Agent:** better context management UI, resumable runs after API restart,
-  improved tool-call error recovery and cheaper summarization.
-- **Git:** optional AI-generated commit messages, push and pull request workflows
-  with explicit user approval, branch management UI.
-- **Terminal:** automatic WebSocket reconnect and terminal session persistence.
-- **Files/editor:** self-hosted Monaco assets (no CDN), multi-file diff review,
-  project permission editor for `.rumecode/permissions.json`, ignore-file editor.
-- **Usage:** budget alerts and per-chat cost limits, timezone-aware chart
+- **Agent:** better context management UI, improved tool-call error recovery and
+  cheaper summarization.
+- **Git:** pull request workflows with explicit user approval, richer branch
+  management UI.
+- **Usage:** timezone-aware chart navigation.
+- **Accessibility and mobile:** focus management audit, improved mobile panel
   navigation.
-- **Accessibility and mobile:** keyboard shortcuts help, focus management audit,
-  improved mobile panel navigation.
 
 ## 1.0
 

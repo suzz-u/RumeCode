@@ -11,7 +11,7 @@ import { RunnerError, isNodeError } from './errors';
 import { isAiIgnored, loadIgnoreMatchers, type IgnoreMatchers } from './ignore';
 import { ensureProjectDirectory, validateProjectId } from './workspace';
 import { withProjectLock } from './lock';
-import { withCheckpointOperation, withTwoPathCheckpoint } from './checkpoints';
+import { recordUserEdits, withCheckpointOperation, withTwoPathCheckpoint } from './checkpoints';
 import type { FileMode, MutationResult, WriteFileResult } from './file-types';
 
 function assertContentSize(content: string): void {
@@ -120,6 +120,9 @@ export async function writeFile(
       async () => {
         await writeBufferAtomic(resolved.absolutePath, Buffer.from(input.content, 'utf8'), fileMode);
         const stat = await fs.stat(resolved.absolutePath);
+        if (input.mode === 'user') {
+          await recordUserEdits(workspaceRoot, projectId, [actualRelative]);
+        }
         return {
           path: relative,
           created,
@@ -190,6 +193,9 @@ export async function writeBinaryFile(
       async () => {
         await writeBufferAtomic(resolved.absolutePath, input.data, fileMode);
         const stat = await fs.stat(resolved.absolutePath);
+        if (input.mode === 'user') {
+          await recordUserEdits(workspaceRoot, projectId, [actualRelative]);
+        }
         return {
           path: relative,
           created: !existing,
@@ -273,6 +279,9 @@ export async function editFile(
       async () => {
         await writeBufferAtomic(resolved.absolutePath, Buffer.from(updated, 'utf8'), fileMode);
         const stat = await fs.stat(resolved.absolutePath);
+        if (input.mode === 'user') {
+          await recordUserEdits(workspaceRoot, projectId, [actualRelative]);
+        }
         return {
           path: relative,
           created: false,
@@ -329,6 +338,9 @@ export async function deletePath(
           await fs.rm(resolved.absolutePath, { recursive: input.recursive, force: false });
         } else {
           await fs.unlink(resolved.absolutePath);
+        }
+        if (input.mode === 'user') {
+          await recordUserEdits(workspaceRoot, projectId, [actualRelative]);
         }
         return { path: relative, recursive: input.recursive };
       },
@@ -410,6 +422,9 @@ export async function movePath(
           if (!isNodeError(error, 'EXDEV')) throw error;
           await moveAcrossDevices(source.absolutePath, destination.absolutePath);
         }
+        if (input.mode === 'user') {
+          await recordUserEdits(workspaceRoot, projectId, [fromActual, toActual]);
+        }
         return { path: fromRelative, from: fromRelative, to: toRelative };
       },
     );
@@ -479,6 +494,9 @@ export async function copyPath(
           dereference: false,
           preserveTimestamps: true,
         });
+        if (input.mode === 'user') {
+          await recordUserEdits(workspaceRoot, projectId, [destinationActual]);
+        }
         return {
           path: destinationRelative,
           from: sourceRelative,
@@ -532,6 +550,9 @@ export async function createDirectory(
       actualRelative,
       async () => {
         await fs.mkdir(resolved.absolutePath, { recursive: true });
+        if (input.mode === 'user') {
+          await recordUserEdits(workspaceRoot, projectId, [actualRelative]);
+        }
         return { path: relative, created: true };
       },
     );

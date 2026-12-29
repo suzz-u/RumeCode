@@ -6,6 +6,7 @@ import {
   ArrowDown,
   Check,
   ChevronDown,
+  Coins,
   Copy,
   Download,
   FolderKanban,
@@ -13,6 +14,7 @@ import {
   ListChecks,
   Loader2,
   MessageSquarePlus,
+  Minimize2,
   MoreHorizontal,
   Pencil,
   Pin,
@@ -37,6 +39,8 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
+  Input,
+  Label,
   Skeleton,
   Tooltip,
 } from '@rumecode/ui';
@@ -46,6 +50,7 @@ import { useAppSettings } from '@/context/app-settings';
 import { useChatEvents } from '@/hooks/use-chat-events';
 import { api, ApiClientError, triggerBlobDownload } from '@/lib/api';
 import { errorTranslationKey } from '@/lib/error-keys';
+import { formatCost } from '@/lib/format';
 import { useEditorStore } from '@/store/editor';
 import { useLiveStore } from '@/store/live';
 import { useUiStore } from '@/store/ui';
@@ -90,7 +95,7 @@ export function ChatPanel({
   onOpenSettings: (section?: string) => void;
   onOpenUsage: () => void;
 }) {
-  const { t, settings } = useAppSettings();
+  const { t, settings, locale } = useAppSettings();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const activeChatId = useUiStore((state) => state.activeChatId);
@@ -106,6 +111,7 @@ export function ChatPanel({
   const [stopping, setStopping] = React.useState(false);
   const [resuming, setResuming] = React.useState(false);
   const [regenerating, setRegenerating] = React.useState(false);
+  const [compactingChatId, setCompactingChatId] = React.useState<string | null>(null);
   const [approvingAll, setApprovingAll] = React.useState(false);
   const [creatingChat, setCreatingChat] = React.useState(false);
   const [pickModelOpen, setPickModelOpen] = React.useState(false);
@@ -113,6 +119,10 @@ export function ChatPanel({
   const [deleteOpen, setDeleteOpen] = React.useState(false);
   const [clearOpen, setClearOpen] = React.useState(false);
   const [helpOpen, setHelpOpen] = React.useState(false);
+  const [costLimitOpen, setCostLimitOpen] = React.useState(false);
+  const [costLimitDraft, setCostLimitDraft] = React.useState('');
+  const [costLimitError, setCostLimitError] = React.useState<string | null>(null);
+  const [savingCostLimit, setSavingCostLimit] = React.useState(false);
   const scrollRef = React.useRef<HTMLDivElement | null>(null);
   const stickRef = React.useRef(true);
   const [stickToBottom, setStickToBottom] = React.useState(true);
@@ -169,6 +179,7 @@ export function ChatPanel({
   }, [visibleMessages]);
   const isRunning = chat?.status === 'running' || chat?.status === 'queued';
   const blocked = chat?.status === 'paused' || chat?.status === 'awaiting_approval';
+  const compacting = compactingChatId !== null && compactingChatId === activeChatId;
 
   const showError = React.useCallback(
     (error: unknown, titleKey: MessageKey = 'errors.generic') => {
@@ -202,6 +213,52 @@ export function ChatPanel({
     } catch (error) {
       showError(error);
     }
+  };
+
+  const openCostLimit = () => {
+    setCostLimitDraft(
+      chat?.maxCostUsd !== null && chat?.maxCostUsd !== undefined
+        ? String(chat.maxCostUsd)
+        : '',
+    );
+    setCostLimitError(null);
+    setCostLimitOpen(true);
+  };
+
+  const saveCostLimit = async (value: number | null) => {
+    if (!activeChatId) return;
+    setSavingCostLimit(true);
+    setCostLimitError(null);
+    try {
+      await api.updateChat(activeChatId, { maxCostUsd: value });
+      await queryClient.invalidateQueries({ queryKey: ['chat', activeChatId] });
+      void queryClient.invalidateQueries({ queryKey: ['chats'] });
+      setCostLimitOpen(false);
+      toast({
+        title: value === null ? t('chat.costLimitCleared') : t('chat.costLimitSaved'),
+        variant: 'success',
+      });
+    } catch (error) {
+      setCostLimitError(error instanceof Error ? error.message : t('errors.generic'));
+      showError(error, 'chat.costLimitSaveFailed');
+    } finally {
+      setSavingCostLimit(false);
+    }
+  };
+
+  const submitCostLimit = (event: React.FormEvent) => {
+    event.preventDefault();
+    const trimmed = costLimitDraft.trim();
+    let value: number | null = null;
+    if (trimmed !== '') {
+      const parsed = Number(trimmed);
+      if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1_000_000) {
+        setCostLimitError(t('chat.costLimitInvalid'));
+        return;
+      }
+      value = parsed;
+    }
+    void saveCostLimit(value);
   };
 
   const createChat = async (projectId: string | null) => {
@@ -319,6 +376,26 @@ export function ChatPanel({
     }
   };
 
+  const compactConversation = async () => {
+    if (!activeChatId || compactingChatId === activeChatId) return;
+    const chatId = activeChatId;
+    setCompactingChatId(chatId);
+    try {
+      const result = await api.compactChat(chatId);
+      void queryClient.invalidateQueries({ queryKey: ['chat', chatId] });
+      void queryClient.invalidateQueries({ queryKey: ['chats'] });
+      toast({
+        title: t('chat.compacted'),
+        description: t('chat.compactedCount', { count: result.compactedMessages }),
+        variant: 'success',
+      });
+    } catch (error) {
+      showError(error, 'chat.compactFailed');
+    } finally {
+      setCompactingChatId((current) => (current === chatId ? null : current));
+    }
+  };
+
   const runSlashCommand = (command: string) => {
     const clean = command.toLowerCase();
     if (clean === 'help') {
@@ -334,11 +411,7 @@ export function ChatPanel({
       return;
     }
     if (clean === 'compact') {
-      toast({
-        title: t('chat.compact'),
-        description: t('settings.agent.autoSummarize'),
-        variant: 'info',
-      });
+      void compactConversation();
       return;
     }
     if (clean === 'model') {
@@ -402,7 +475,7 @@ export function ChatPanel({
             description:
               result.conflicts.length > 0
                 ? t('panels.info.checkpointConflicts', { count: result.conflicts.length })
-                : `${result.restoredFiles} file(s)`,
+                : t('panels.info.checkpointRestoredFiles', { count: result.restoredFiles }),
             variant: result.conflicts.length > 0 ? 'warning' : 'success',
           });
         } catch (error) {
@@ -494,6 +567,10 @@ export function ChatPanel({
       </section>
     );
   }
+
+  const chatUsageCostUsd = chat.usage?.costUsd ?? 0;
+  const chatCostLimitReached =
+    chat.maxCostUsd !== null && chatUsageCostUsd >= chat.maxCostUsd;
 
   return (
     <section className="flex h-full min-h-0 flex-col bg-background">
@@ -644,6 +721,14 @@ export function ChatPanel({
                 <Download />
                 {t('chat.export')}
               </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void compactConversation()} disabled={compacting}>
+                {compacting ? <Loader2 className="animate-spin" /> : <Minimize2 />}
+                {compacting ? t('chat.compacting') : t('chat.compact')}
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => openCostLimit()}>
+                <Coins />
+                {t('chat.costLimit')}
+              </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={() => setClearOpen(true)}>
                 <RefreshCw />
@@ -657,6 +742,31 @@ export function ChatPanel({
           </DropdownMenu>
         </div>
       </header>
+
+      {chat.maxCostUsd !== null ? (
+        <div
+          className={`flex shrink-0 items-center gap-2 border-b border-border px-3 py-1.5 text-[11px] ${
+            chatCostLimitReached
+              ? 'bg-destructive/5 text-destructive'
+              : 'bg-surface text-muted'
+          }`}
+        >
+          <Coins className="size-3.5 shrink-0" />
+          <span>
+            {t('chat.costLimitUsage', {
+              used: formatCost(chatUsageCostUsd, locale),
+              limit: formatCost(chat.maxCostUsd, locale),
+            })}
+          </span>
+        </div>
+      ) : null}
+
+      {compacting ? (
+        <div className="flex shrink-0 items-center gap-2 border-b border-border bg-surface px-3 py-1.5 text-[11px] text-muted">
+          <Loader2 className="size-3.5 animate-spin text-accent" />
+          <span>{t('chat.compacting')}</span>
+        </div>
+      ) : null}
 
       {chat.tasks.length > 0 ? (
         <button
@@ -744,7 +854,11 @@ export function ChatPanel({
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border bg-surface px-3 py-2 text-xs">
           <div className="min-w-0">
             <p className="font-medium text-foreground">{t('chat.paused')}</p>
-            {chat.errorMessage ? <p className="mt-0.5 break-words text-destructive">{chat.errorMessage}</p> : null}
+            {chat.errorCode === 'API_RESTARTED' ? (
+              <p className="mt-0.5 break-words text-destructive">{t('errors.apiRestarted')}</p>
+            ) : chat.errorMessage ? (
+              <p className="mt-0.5 break-words text-destructive">{chat.errorMessage}</p>
+            ) : null}
           </div>
           <Button size="sm" className="h-7" onClick={() => void resume()} disabled={resuming}>
             {resuming ? <Loader2 className="animate-spin" /> : <Play />}
@@ -756,7 +870,9 @@ export function ChatPanel({
       {chat.status === 'error' ? (
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-destructive/30 bg-destructive/5 px-3 py-2 text-xs">
           <div className="min-w-0">
-            <p className="font-medium text-destructive">{t('chat.error')}</p>
+            <p className="font-medium text-destructive">
+              {chat.errorCode === 'COST_LIMIT' ? t('errors.costLimit') : t('chat.error')}
+            </p>
             {chat.errorMessage ? <p className="mt-0.5 break-words text-muted">{chat.errorMessage}</p> : null}
           </div>
           <Button size="sm" variant="outline" className="h-7" onClick={() => void resume()} disabled={resuming}>
@@ -873,6 +989,68 @@ export function ChatPanel({
           }
         }}
       />
+      <Dialog
+        open={costLimitOpen}
+        onOpenChange={(next) => {
+          if (!savingCostLimit) setCostLimitOpen(next);
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>{t('chat.costLimitTitle')}</DialogTitle>
+            <DialogDescription>{t('chat.costLimitDescription')}</DialogDescription>
+          </DialogHeader>
+          <form onSubmit={submitCostLimit}>
+            <div className="mt-4 grid gap-1.5">
+              <Label htmlFor="chat-cost-limit">{t('chat.costLimitLabel')}</Label>
+              <Input
+                id="chat-cost-limit"
+                type="number"
+                inputMode="decimal"
+                min={0}
+                max={1_000_000}
+                step="0.0001"
+                value={costLimitDraft}
+                placeholder={t('chat.costLimitPlaceholder')}
+                onChange={(event) => {
+                  setCostLimitDraft(event.target.value);
+                  setCostLimitError(null);
+                }}
+                disabled={savingCostLimit}
+                autoFocus
+              />
+              <p className="text-[11px] leading-4 text-muted">{t('chat.costLimitHint')}</p>
+              {costLimitError ? (
+                <p className="text-[11px] text-destructive">{costLimitError}</p>
+              ) : null}
+            </div>
+            <DialogFooter className="mt-4">
+              {chat.maxCostUsd !== null ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => void saveCostLimit(null)}
+                  disabled={savingCostLimit}
+                >
+                  {t('chat.costLimitClear')}
+                </Button>
+              ) : null}
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setCostLimitOpen(false)}
+                disabled={savingCostLimit}
+              >
+                {t('common.cancel')}
+              </Button>
+              <Button type="submit" disabled={savingCostLimit}>
+                {savingCostLimit ? <Loader2 className="animate-spin" /> : null}
+                {savingCostLimit ? t('app.saving') : t('common.save')}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
       <Dialog open={helpOpen} onOpenChange={setHelpOpen}>
         <DialogContent className="max-w-md">
           <DialogHeader>

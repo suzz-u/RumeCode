@@ -24,6 +24,13 @@ export function applyAgentEvent(
         errorCode: event.errorCode ?? null,
         errorMessage: event.errorMessage ?? null,
       };
+    case 'chat.compacted':
+      return {
+        ...details,
+        summary: event.summary,
+        summaryThroughMessageId: event.summaryThroughMessageId,
+        updatedAt: event.updatedAt,
+      };
     case 'message.created':
     case 'message.completed': {
       const messages = upsertBy(

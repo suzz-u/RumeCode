@@ -15,6 +15,7 @@ import {
   Star,
   FolderTree,
   BarChart3,
+  Keyboard,
   UserRound,
   X,
 } from 'lucide-react';
@@ -44,6 +45,7 @@ export function Sidebar({
   onLogout,
   onOpenSettings,
   onOpenUsage,
+  onOpenShortcuts,
   isMobile,
   onCloseMobile,
 }: {
@@ -51,6 +53,7 @@ export function Sidebar({
   onLogout: () => void;
   onOpenSettings: (section?: string) => void;
   onOpenUsage: () => void;
+  onOpenShortcuts: () => void;
   isMobile: boolean;
   onCloseMobile: () => void;
 }) {
@@ -113,20 +116,33 @@ export function Sidebar({
             <p className="truncate text-[10px] text-muted">{t('sidebar.brandHint')}</p>
           </div>
         </div>
-        <Tooltip content={isMobile ? t('common.close') : t('sidebar.collapse')}>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="size-7"
-            onClick={() => {
-              if (isMobile) onCloseMobile();
-              else setSidebarVisible(false);
-            }}
-            aria-label={isMobile ? t('common.close') : t('sidebar.collapse')}
-          >
-            {isMobile ? <X /> : <PanelLeftClose />}
-          </Button>
-        </Tooltip>
+        <div className="flex shrink-0 items-center gap-0.5">
+          <Tooltip content={t('shortcuts.open')}>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="size-7"
+              onClick={onOpenShortcuts}
+              aria-label={t('shortcuts.open')}
+            >
+              <Keyboard />
+            </Button>
+          </Tooltip>
+          <Tooltip content={isMobile ? t('common.close') : t('sidebar.collapse')}>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="size-7"
+              onClick={() => {
+                if (isMobile) onCloseMobile();
+                else setSidebarVisible(false);
+              }}
+              aria-label={isMobile ? t('common.close') : t('sidebar.collapse')}
+            >
+              {isMobile ? <X /> : <PanelLeftClose />}
+            </Button>
+          </Tooltip>
+        </div>
       </div>
 
       <div className="space-y-2 border-b border-border p-2.5">

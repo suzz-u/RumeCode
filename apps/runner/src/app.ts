@@ -32,7 +32,11 @@ import { inspectDependencies } from './dependencies';
 import { detectProjectCommand, type DetectedCommandKind } from './dev';
 import { CommandManager } from './commands';
 import { TerminalManager } from './terminal';
-import { restoreCheckpoint, createEmptyCheckpointMarker } from './checkpoints';
+import {
+  createCheckpointSnapshot,
+  previewCheckpoint,
+  restoreCheckpoint,
+} from './checkpoints';
 import {
   gitAdd,
   gitBranch,
@@ -41,6 +45,8 @@ import {
   gitDiff,
   gitInit,
   gitLog,
+  gitPull,
+  gitPush,
   gitShow,
   gitStatus,
   gitUnstage,
@@ -616,6 +622,16 @@ export async function buildRunnerApp(options: BuildRunnerOptions): Promise<Fasti
     });
   });
 
+  app.post('/projects/:projectId/git/push', async (request) => {
+    const projectId = requireProjectId(request);
+    return gitPush(config.workspaceRoot, projectId);
+  });
+
+  app.post('/projects/:projectId/git/pull', async (request) => {
+    const projectId = requireProjectId(request);
+    return gitPull(config.workspaceRoot, projectId);
+  });
+
   app.get('/projects/:projectId/git/branches', async (request) => {
     const projectId = requireProjectId(request);
     return gitBranch(config.workspaceRoot, projectId, { action: 'list' });
@@ -624,26 +640,47 @@ export async function buildRunnerApp(options: BuildRunnerOptions): Promise<Fasti
   app.post('/projects/:projectId/git/branch', async (request) => {
     const projectId = requireProjectId(request);
     const input = body(request);
-    const action = input.action === 'create' || input.action === 'switch' ? input.action : 'list';
+    const action =
+      input.action === 'create' || input.action === 'switch' || input.action === 'delete'
+        ? input.action
+        : 'list';
     return gitBranch(config.workspaceRoot, projectId, {
       action,
       name: optionalString(input, 'name', 200),
     });
   });
 
+  app.get('/projects/:projectId/checkpoints/:checkpointId/preview', async (request) => {
+    const projectId = requireProjectId(request);
+    const checkpointId = (request.params as { checkpointId?: string }).checkpointId;
+    if (!checkpointId) throw new RunnerError(400, 'INVALID_INPUT', 'checkpointId is required.');
+    return previewCheckpoint(config.workspaceRoot, projectId, checkpointId);
+  });
+
+  app.post('/projects/:projectId/checkpoints/:checkpointId/snapshot', async (request) => {
+    const projectId = requireProjectId(request);
+    const checkpointId = (request.params as { checkpointId?: string }).checkpointId;
+    if (!checkpointId) throw new RunnerError(400, 'INVALID_INPUT', 'checkpointId is required.');
+    return createCheckpointSnapshot(config.workspaceRoot, projectId, checkpointId);
+  });
+
   app.post('/projects/:projectId/checkpoints/:checkpointId/restore', async (request) => {
     const projectId = requireProjectId(request);
     const checkpointId = (request.params as { checkpointId?: string }).checkpointId;
     if (!checkpointId) throw new RunnerError(400, 'INVALID_INPUT', 'checkpointId is required.');
-    return restoreCheckpoint(config.workspaceRoot, projectId, checkpointId);
-  });
-
-  app.post('/projects/:projectId/checkpoints/:checkpointId/marker', async (request) => {
-    const projectId = requireProjectId(request);
-    const checkpointId = (request.params as { checkpointId?: string }).checkpointId;
-    if (!checkpointId) throw new RunnerError(400, 'INVALID_INPUT', 'checkpointId is required.');
-    await createEmptyCheckpointMarker(config.workspaceRoot, projectId, checkpointId);
-    return { ok: true };
+    const input: Record<string, unknown> =
+      request.body === undefined ? {} : body(request);
+    let paths: string[] | undefined;
+    if (input.paths !== undefined) {
+      if (!Array.isArray(input.paths) || !input.paths.every((item) => typeof item === 'string')) {
+        throw new RunnerError(400, 'INVALID_INPUT', 'paths must be an array of strings.');
+      }
+      if (input.paths.length > 5000) {
+        throw new RunnerError(400, 'INVALID_INPUT', 'paths is too long.');
+      }
+      paths = input.paths as string[];
+    }
+    return restoreCheckpoint(config.workspaceRoot, projectId, checkpointId, { paths });
   });
 
   app.get('/projects/:projectId/terminal', { websocket: true }, (socket, request) => {
@@ -656,13 +693,17 @@ export async function buildRunnerApp(options: BuildRunnerOptions): Promise<Fasti
       }
       const projectId = requireProjectId(request);
       const cwd = queryString(request, 'cwd');
-      void terminals.attach(projectId, socket, { cwd }).catch((error) => {
-        const message = redactSecrets(
-          error instanceof Error ? error.message : 'Terminal start failed',
-          [token],
-        );
-        sendSocketError(socket, 'TERMINAL_START_FAILED', message);
-      });
+      const terminalId = queryString(request, 'terminalId');
+      const since = queryNumber(request, 'since');
+      void terminals
+        .attach(projectId, socket, { cwd, terminalId, since })
+        .catch((error) => {
+          const message = redactSecrets(
+            error instanceof Error ? error.message : 'Terminal start failed',
+            [token],
+          );
+          sendSocketError(socket, 'TERMINAL_START_FAILED', message);
+        });
     } catch (error) {
       sendSocketError(
         socket,

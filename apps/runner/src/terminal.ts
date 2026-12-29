@@ -1,17 +1,31 @@
 import { spawn, type IPty } from 'node-pty';
 import fs from 'node:fs/promises';
-import path from 'node:path';
 import { createId, LIMITS } from '@rumecode/shared';
 import type { WebSocket } from 'ws';
 import { resolveWorkspacePath } from '@rumecode/security';
-import { RunnerError } from './errors';
 import { ensureProjectDirectory, validateProjectId } from './workspace';
 import { BWRAP_PATH, buildSandboxArgs } from './sandbox';
+
+export const TERMINAL_DETACH_GRACE_MS = 60_000;
+const MAX_BUFFERED_OUTPUT_CHARS = LIMITS.terminalOutputBytes;
+const TERMINAL_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
+
+interface TerminalHistoryEntry {
+  seq: number;
+  data: string;
+}
 
 interface TerminalSession {
   id: string;
   projectId: string;
   pty: IPty;
+  shell: string;
+  cwdRelative: string;
+  socket: WebSocket | null;
+  detachTimer: NodeJS.Timeout | null;
+  nextSeq: number;
+  history: TerminalHistoryEntry[];
+  historyChars: number;
   disposed: boolean;
   dispose: () => void;
 }
@@ -45,6 +59,16 @@ function send(socket: WebSocket, payload: Record<string, unknown>): void {
   }
 }
 
+function closeSocket(socket: WebSocket, code: number, reason: string): void {
+  try {
+    if (socket.readyState === 0 || socket.readyState === 1) {
+      socket.close(code, reason);
+    }
+  } catch {
+    // Ignore close errors.
+  }
+}
+
 export class TerminalManager {
   private readonly sessions = new Map<string, TerminalSession>();
 
@@ -64,31 +88,190 @@ export class TerminalManager {
     return count;
   }
 
+  private reject(
+    socket: WebSocket,
+    code: string,
+    message: string,
+    closeCode = 1013,
+    reason = 'Terminal error',
+  ): void {
+    send(socket, { type: 'error', code, message });
+    closeSocket(socket, closeCode, reason);
+  }
+
+  private appendHistory(session: TerminalSession, data: string): number {
+    const seq = session.nextSeq + 1;
+    session.nextSeq = seq;
+    session.history.push({ seq, data });
+    session.historyChars += data.length;
+    while (session.history.length > 1 && session.historyChars > MAX_BUFFERED_OUTPUT_CHARS) {
+      const removed = session.history.shift();
+      if (removed) session.historyChars -= removed.data.length;
+    }
+    if (session.history.length === 1 && session.historyChars > MAX_BUFFERED_OUTPUT_CHARS) {
+      const only = session.history[0];
+      if (only) {
+        only.data = only.data.slice(-MAX_BUFFERED_OUTPUT_CHARS);
+        session.historyChars = only.data.length;
+      }
+    }
+    return seq;
+  }
+
+  private replayHistory(
+    session: TerminalSession,
+    socket: WebSocket,
+    since: number | undefined,
+  ): void {
+    const cutoff =
+      since !== undefined && Number.isFinite(since) && since >= 0 ? Math.floor(since) : 0;
+    for (const chunk of session.history) {
+      if (chunk.seq > cutoff) {
+        send(socket, { type: 'output', seq: chunk.seq, data: chunk.data });
+      }
+    }
+  }
+
+  private scheduleDetachCleanup(session: TerminalSession): void {
+    if (session.disposed) return;
+    if (session.detachTimer) clearTimeout(session.detachTimer);
+    session.detachTimer = setTimeout(() => {
+      session.detachTimer = null;
+      if (!session.disposed && session.socket === null) session.dispose();
+    }, TERMINAL_DETACH_GRACE_MS);
+    session.detachTimer.unref?.();
+  }
+
+  private handleSocketClose(session: TerminalSession, socket: WebSocket): void {
+    if (session.disposed || session.socket !== socket) return;
+    session.socket = null;
+    this.scheduleDetachCleanup(session);
+  }
+
+  private bindSocket(session: TerminalSession, socket: WebSocket): void {
+    socket.on('message', (raw) => {
+      if (session.disposed || session.socket !== socket) return;
+      try {
+        const text = typeof raw === 'string' ? raw : Buffer.from(raw as ArrayBuffer).toString('utf8');
+        let message: ClientMessage;
+        if (text.startsWith('{')) message = JSON.parse(text) as ClientMessage;
+        else message = { type: 'input', data: text };
+        if (message.type === 'close') {
+          session.dispose();
+          return;
+        }
+        if (message.type === 'input' && typeof message.data === 'string') {
+          const data = message.data.slice(0, LIMITS.terminalOutputBytes);
+          if (data) session.pty.write(data);
+        } else if (message.type === 'resize') {
+          const cols = Math.max(20, Math.min(400, Math.trunc(message.cols ?? 80)));
+          const rows = Math.max(5, Math.min(200, Math.trunc(message.rows ?? 24)));
+          try {
+            session.pty.resize(cols, rows);
+          } catch {
+            // Resizing can fail during shutdown.
+          }
+        }
+      } catch {
+        // Ignore malformed terminal client messages.
+      }
+    });
+    socket.on('close', () => this.handleSocketClose(session, socket));
+    socket.on('error', () => {
+      if (session.disposed || session.socket !== socket) return;
+      this.handleSocketClose(session, socket);
+      closeSocket(socket, 1000, 'Terminal socket error');
+    });
+  }
+
+  private attachSocket(
+    session: TerminalSession,
+    socket: WebSocket,
+    resumed: boolean,
+    since?: number,
+  ): void {
+    if (session.detachTimer) {
+      clearTimeout(session.detachTimer);
+      session.detachTimer = null;
+    }
+    const previous = session.socket;
+    session.socket = socket;
+    if (previous && previous !== socket) {
+      closeSocket(previous, 4000, 'Replaced by reconnect');
+    }
+    this.bindSocket(session, socket);
+    if (socket.readyState !== 1) {
+      if (session.socket === socket) {
+        session.socket = null;
+        this.scheduleDetachCleanup(session);
+      }
+      return;
+    }
+    send(socket, {
+      type: 'ready',
+      sessionId: session.id,
+      shell: session.shell,
+      cwd: session.cwdRelative,
+      sandboxed: true,
+      resumed,
+    });
+    this.replayHistory(session, socket, since);
+  }
+
   async attach(
     projectId: string,
     socket: WebSocket,
-    input?: { cwd?: string },
+    input?: { cwd?: string; terminalId?: string; since?: number },
   ): Promise<void> {
     if (!this.sandboxAvailable) {
-      send(socket, {
-        type: 'error',
-        code: 'SANDBOX_UNAVAILABLE',
-        message: 'The project execution sandbox is unavailable. The terminal was not started directly on the host.',
-      });
-      socket.close(1013, 'Sandbox unavailable');
+      this.reject(
+        socket,
+        'SANDBOX_UNAVAILABLE',
+        'The project execution sandbox is unavailable. The terminal was not started directly on the host.',
+        1013,
+        'Sandbox unavailable',
+      );
       return;
     }
     const validated = validateProjectId(projectId);
-    const projectRoot = await ensureProjectDirectory(this.workspaceRoot, validated);
-    if (this.projectSessions(validated) >= this.maxSessions) {
-      send(socket, {
-        type: 'error',
-        code: 'TERMINAL_LIMIT',
-        message: `You can open up to ${this.maxSessions} terminals in this project at once.`,
-      });
-      socket.close(1013, 'Terminal limit');
+    const requestedId = input?.terminalId?.trim();
+    if (requestedId && !TERMINAL_ID_PATTERN.test(requestedId)) {
+      this.reject(
+        socket,
+        'INVALID_TERMINAL_ID',
+        'The terminal ID is invalid.',
+        1008,
+        'Invalid terminal ID',
+      );
       return;
     }
+    await ensureProjectDirectory(this.workspaceRoot, validated);
+    const existing = requestedId ? this.sessions.get(requestedId) : undefined;
+    if (existing && !existing.disposed) {
+      if (existing.projectId !== validated) {
+        this.reject(
+          socket,
+          'INVALID_TERMINAL_ID',
+          'This terminal belongs to another project.',
+          1008,
+          'Terminal project mismatch',
+        );
+        return;
+      }
+      this.attachSocket(existing, socket, true, input?.since);
+      return;
+    }
+    if (this.projectSessions(validated) >= this.maxSessions) {
+      this.reject(
+        socket,
+        'TERMINAL_LIMIT',
+        `You can open up to ${this.maxSessions} terminals in this project at once.`,
+        1013,
+        'Terminal limit',
+      );
+      return;
+    }
+    const projectRoot = await ensureProjectDirectory(this.workspaceRoot, validated);
     const cwdRelative = input?.cwd ?? '';
     const resolvedCwd = await resolveWorkspacePath(projectRoot, cwdRelative, {
       followFinalSymlink: true,
@@ -97,17 +280,18 @@ export class TerminalManager {
     });
     const stat = await fs.stat(resolvedCwd.absolutePath);
     if (!stat.isDirectory()) {
-      send(socket, {
-        type: 'error',
-        code: 'NOT_A_DIRECTORY',
-        message: 'The terminal working directory is not a directory.',
-      });
-      socket.close(1008, 'Invalid cwd');
+      this.reject(
+        socket,
+        'NOT_A_DIRECTORY',
+        'The terminal working directory is not a directory.',
+        1008,
+        'Invalid cwd',
+      );
       return;
     }
     await fs.mkdir('/tmp/rumecode-home', { recursive: true, mode: 0o700 }).catch(() => undefined);
 
-    const sessionId = createId('term');
+    const sessionId = requestedId || createId('term');
     const sandboxArgs = buildSandboxArgs({
       projectRoot: resolvedCwd.realRoot,
       cwdRelative: resolvedCwd.relativePath,
@@ -127,12 +311,13 @@ export class TerminalManager {
         env: terminalEnvironment(this.shell),
       });
     } catch (error) {
-      send(socket, {
-        type: 'error',
-        code: 'TERMINAL_START_FAILED',
-        message: error instanceof Error ? error.message : 'Could not start the terminal shell.',
-      });
-      socket.close(1011, 'Terminal start failed');
+      this.reject(
+        socket,
+        'TERMINAL_START_FAILED',
+        error instanceof Error ? error.message : 'Could not start the terminal shell.',
+        1011,
+        'Terminal start failed',
+      );
       return;
     }
 
@@ -140,63 +325,55 @@ export class TerminalManager {
       id: sessionId,
       projectId: validated,
       pty,
+      shell: this.shell,
+      cwdRelative: resolvedCwd.relativePath,
+      socket: null,
+      detachTimer: null,
+      nextSeq: 0,
+      history: [],
+      historyChars: 0,
       disposed: false,
       dispose: () => {
         if (session.disposed) return;
         session.disposed = true;
+        if (session.detachTimer) {
+          clearTimeout(session.detachTimer);
+          session.detachTimer = null;
+        }
         this.sessions.delete(sessionId);
+        const currentSocket = session.socket;
+        session.socket = null;
+        session.history = [];
+        session.historyChars = 0;
         try {
           pty.kill();
         } catch {
           // The process may already be gone.
         }
+        if (currentSocket) closeSocket(currentSocket, 1000, 'Terminal closed');
       },
     };
     this.sessions.set(sessionId, session);
 
-    send(socket, {
-      type: 'ready',
-      sessionId,
-      shell: this.shell,
-      cwd: resolvedCwd.relativePath,
-      sandboxed: true,
-    });
-
     pty.onData((data) => {
-      send(socket, { type: 'output', data });
+      if (session.disposed) return;
+      const seq = this.appendHistory(session, data);
+      const currentSocket = session.socket;
+      if (currentSocket) send(currentSocket, { type: 'output', seq, data });
     });
 
     pty.onExit(({ exitCode, signal }) => {
-      send(socket, { type: 'exit', exitCode, signal });
-      if (socket.readyState === 1) socket.close(1000, 'Terminal exited');
+      if (session.disposed) return;
+      const currentSocket = session.socket;
+      if (currentSocket) {
+        send(currentSocket, { type: 'exit', exitCode, signal });
+        session.socket = null;
+        closeSocket(currentSocket, 1000, 'Terminal exited');
+      }
       session.dispose();
     });
 
-    socket.on('message', (raw) => {
-      try {
-        const text = typeof raw === 'string' ? raw : Buffer.from(raw as ArrayBuffer).toString('utf8');
-        let message: ClientMessage;
-        if (text.startsWith('{')) message = JSON.parse(text) as ClientMessage;
-        else message = { type: 'input', data: text };
-        if (message.type === 'input' && typeof message.data === 'string') {
-          const data = message.data.slice(0, LIMITS.terminalOutputBytes);
-          if (data) pty.write(data);
-        } else if (message.type === 'resize') {
-          const cols = Math.max(20, Math.min(400, Math.trunc(message.cols ?? 80)));
-          const rows = Math.max(5, Math.min(200, Math.trunc(message.rows ?? 24)));
-          try {
-            pty.resize(cols, rows);
-          } catch {
-            // Resizing can fail during shutdown.
-          }
-        }
-      } catch {
-        // Ignore malformed terminal client messages.
-      }
-    });
-
-    socket.on('close', () => session.dispose());
-    socket.on('error', () => session.dispose());
+    this.attachSocket(session, socket, false, input?.since);
   }
 
   disposeAll(): void {

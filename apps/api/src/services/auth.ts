@@ -1,6 +1,6 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { and, eq, lt } from 'drizzle-orm';
-import { APP_VERSION, type AuthUserDto, type SetupStatusDto } from '@rumecode/shared';
+import { and, eq, lt, ne } from 'drizzle-orm';
+import { APP_VERSION, type AuthSessionDto, type AuthUserDto, type SetupStatusDto } from '@rumecode/shared';
 import {
   sessions as sessionsTable,
   users as usersTable,
@@ -12,7 +12,7 @@ import {
   hashToken,
   verifyPassword,
 } from '@rumecode/security';
-import { ApiError, conflict, unauthorized } from '../lib/errors';
+import { ApiError, conflict, notFound, unauthorized } from '../lib/errors';
 import { getSettings } from './settings';
 
 export const SESSION_COOKIE = 'rumecode_session';
@@ -148,6 +148,128 @@ export class AuthService {
     const token = this.getTokenFromRequest(request);
     if (!token) return;
     this.db.delete(sessionsTable).where(eq(sessionsTable.tokenHash, hashToken(token))).run();
+  }
+
+  listSessions(userId: string, currentSessionId: string): AuthSessionDto[] {
+    this.cleanupExpiredSessions();
+    return this.db
+      .select()
+      .from(sessionsTable)
+      .where(eq(sessionsTable.userId, userId))
+      .all()
+      .map((row) => ({
+        id: row.id,
+        userAgent: row.userAgent,
+        createdAt: row.createdAt,
+        lastSeenAt: row.lastSeenAt,
+        expiresAt: row.expiresAt,
+        current: row.id === currentSessionId,
+      }))
+      .sort(
+        (left, right) =>
+          Number(right.current) - Number(left.current) ||
+          right.lastSeenAt - left.lastSeenAt ||
+          right.createdAt - left.createdAt,
+      );
+  }
+
+  revokeSession(userId: string, currentSessionId: string, sessionId: string): void {
+    if (sessionId === currentSessionId) {
+      throw new ApiError(
+        400,
+        'CANNOT_REVOKE_CURRENT_SESSION',
+        'The current session cannot be signed out here.',
+      );
+    }
+    const session = this.db
+      .select({ id: sessionsTable.id })
+      .from(sessionsTable)
+      .where(and(eq(sessionsTable.id, sessionId), eq(sessionsTable.userId, userId)))
+      .get();
+    if (!session) {
+      throw notFound('SESSION_NOT_FOUND', 'Session was not found.');
+    }
+    this.db
+      .delete(sessionsTable)
+      .where(and(eq(sessionsTable.id, sessionId), eq(sessionsTable.userId, userId)))
+      .run();
+  }
+
+  async changePassword(input: {
+    userId: string;
+    currentSessionId: string;
+    currentPassword: string;
+    newPassword: string;
+  }): Promise<{ revoked: number }> {
+    if (input.newPassword.length < 10) {
+      throw new ApiError(400, 'PASSWORD_TOO_SHORT', 'Use at least 10 characters.');
+    }
+    const user = this.db
+      .select()
+      .from(usersTable)
+      .where(eq(usersTable.id, input.userId))
+      .get();
+    if (!user) throw unauthorized('Sign in to continue.');
+    const valid = await verifyPassword(user.passwordHash, input.currentPassword);
+    if (!valid) {
+      throw new ApiError(400, 'INVALID_CURRENT_PASSWORD', 'The current password is incorrect.');
+    }
+    if (input.newPassword === input.currentPassword) {
+      throw new ApiError(
+        400,
+        'PASSWORD_UNCHANGED',
+        'Choose a password different from the current one.',
+      );
+    }
+    const passwordHash = await hashPassword(input.newPassword);
+    let revoked = 0;
+    this.db.transaction((tx) => {
+      tx.update(usersTable).set({ passwordHash }).where(eq(usersTable.id, user.id)).run();
+      const others = tx
+        .select({ id: sessionsTable.id })
+        .from(sessionsTable)
+        .where(
+          and(
+            eq(sessionsTable.userId, user.id),
+            ne(sessionsTable.id, input.currentSessionId),
+          ),
+        )
+        .all();
+      revoked = others.length;
+      if (revoked > 0) {
+        tx.delete(sessionsTable)
+          .where(
+            and(
+              eq(sessionsTable.userId, user.id),
+              ne(sessionsTable.id, input.currentSessionId),
+            ),
+          )
+          .run();
+      }
+    });
+    return { revoked };
+  }
+
+  revokeOtherSessions(userId: string, currentSessionId: string): number {
+    let revoked = 0;
+    this.db.transaction((tx) => {
+      const others = tx
+        .select({ id: sessionsTable.id })
+        .from(sessionsTable)
+        .where(
+          and(eq(sessionsTable.userId, userId), ne(sessionsTable.id, currentSessionId)),
+        )
+        .all();
+      revoked = others.length;
+      if (revoked > 0) {
+        tx.delete(sessionsTable)
+          .where(
+            and(eq(sessionsTable.userId, userId), ne(sessionsTable.id, currentSessionId)),
+          )
+          .run();
+      }
+    });
+    return revoked;
   }
 
   setSessionCookie(reply: FastifyReply, token: string, expiresAt: number): void {

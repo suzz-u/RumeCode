@@ -1,14 +1,31 @@
 import { and, eq } from 'drizzle-orm';
 import {
+  AGENTS_FILE,
+  LIMITS,
+  PERMISSION_KEYS,
+  PROJECT_IGNORE_FILE_PATHS,
+  PROJECT_INSTRUCTION_FILE_PATHS,
+  PROJECT_INSTRUCTIONS_FILE,
+  PROJECT_PERMISSIONS_FILE,
+  permissionsFileSchema,
+  permissionsFromSettings,
   slugify,
   type AgentMode,
   type PermissionMap,
   type ProjectDto,
+  type ProjectIgnoreFileDto,
+  type ProjectIgnoreFilePath,
+  type ProjectInstructionFileDto,
+  type ProjectInstructionFilePath,
+  type ProjectPermissionsDto,
+  type ProjectPermissionsFileError,
 } from '@rumecode/shared';
 import {
+  isStricterOrEqual,
   parseProjectPermissionsFile,
   parseStoredPermissions,
   restrictPolicy,
+  serializeProjectPermissionsFile,
 } from '@rumecode/permissions';
 import {
   models as modelsTable,
@@ -18,6 +35,7 @@ import {
 } from '@rumecode/database';
 import { ApiError, notFound } from '../lib/errors';
 import type { RunnerClient } from '../lib/runner-client';
+import { getSettings } from './settings';
 
 type ProjectRow = typeof projectsTable.$inferSelect;
 
@@ -258,12 +276,213 @@ export class ProjectService {
     }
   }
 
+  private async readPermissionsFileRaw(projectId: string): Promise<string | null> {
+    try {
+      const result = await this.runner.readFile(projectId, {
+        path: PROJECT_PERMISSIONS_FILE,
+        mode: 'user',
+      });
+      if (result.binary) return null;
+      return result.content;
+    } catch (error) {
+      if (error instanceof ApiError && error.statusCode === 404) return null;
+      throw error;
+    }
+  }
+
+  private parsePermissionsFileText(raw: string | null): {
+    permissions: Partial<PermissionMap>;
+    fileError: ProjectPermissionsFileError | null;
+  } {
+    if (!raw || !raw.trim()) return { permissions: {}, fileError: null };
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return { permissions: {}, fileError: 'invalid_json' };
+    }
+    const result = permissionsFileSchema.safeParse(parsed);
+    if (!result.success) return { permissions: {}, fileError: 'invalid_schema' };
+    return { permissions: parseProjectPermissionsFile(result.data), fileError: null };
+  }
+
+  async getPermissions(id: string): Promise<ProjectPermissionsDto> {
+    const project = this.get(id);
+    const raw = await this.readPermissionsFileRaw(project.id);
+    const { permissions, fileError } = this.parsePermissionsFileText(raw);
+    const globalPolicy = permissionsFromSettings(getSettings(this.db));
+    const dbRow = this.db
+      .select()
+      .from(projectSettingsTable)
+      .where(eq(projectSettingsTable.projectId, project.id))
+      .all()
+      .find((row) => row.key === 'permissions');
+    const projectDbPermissions = dbRow ? parseStoredPermissions(dbRow.value) : {};
+    const effectivePolicy = restrictPolicy(
+      restrictPolicy(globalPolicy, projectDbPermissions),
+      permissions,
+    );
+    return {
+      globalPolicy,
+      projectOverrides: permissions,
+      effectivePolicy,
+      fileError,
+    };
+  }
+
+  async updatePermissions(
+    id: string,
+    overrides: Partial<PermissionMap>,
+  ): Promise<ProjectPermissionsDto> {
+    const project = this.get(id);
+    const globalPolicy = permissionsFromSettings(getSettings(this.db));
+    const sanitized: Partial<PermissionMap> = {};
+    const violations: string[] = [];
+    for (const key of PERMISSION_KEYS) {
+      const value = overrides[key];
+      if (!value) continue;
+      if (!isStricterOrEqual(value, globalPolicy[key])) {
+        violations.push(`${key}: ${value} is looser than global ${globalPolicy[key]}`);
+        continue;
+      }
+      sanitized[key] = value;
+    }
+    if (violations.length > 0) {
+      throw new ApiError(
+        400,
+        'PERMISSION_TOO_LOOSE',
+        'Project permissions cannot be looser than the global settings.',
+        { details: violations.join('; ') },
+      );
+    }
+    const file = serializeProjectPermissionsFile(sanitized);
+    await this.runner.writeFile(project.id, {
+      path: PROJECT_PERMISSIONS_FILE,
+      content: `${JSON.stringify(file, null, 2)}\n`,
+      mode: 'user',
+      overwrite: true,
+    });
+    return this.getPermissions(project.id);
+  }
+
+  async getIgnoreFiles(id: string): Promise<ProjectIgnoreFileDto[]> {
+    const project = this.get(id);
+    const files: ProjectIgnoreFileDto[] = [];
+    for (const filePath of PROJECT_IGNORE_FILE_PATHS) {
+      const info = await this.runner.getFileInfo(project.id, {
+        path: filePath,
+        mode: 'user',
+      });
+      if (!info.exists) {
+        files.push({ path: filePath, exists: false, content: '' });
+        continue;
+      }
+      if (info.type === 'directory') {
+        throw new ApiError(
+          400,
+          'INVALID_IGNORE_FILE',
+          `${filePath} is a directory, not a file.`,
+        );
+      }
+      const result = await this.runner.readFile(project.id, {
+        path: filePath,
+        mode: 'user',
+      });
+      files.push({
+        path: filePath,
+        exists: true,
+        content: result.binary ? '' : result.content,
+      });
+    }
+    return files;
+  }
+
+  async updateIgnoreFile(
+    id: string,
+    input: { path: ProjectIgnoreFilePath; content: string },
+  ): Promise<ProjectIgnoreFileDto> {
+    const project = this.get(id);
+    if (input.content.includes('\0')) {
+      throw new ApiError(400, 'INVALID_IGNORE_FILE', 'Ignore files cannot contain null bytes.');
+    }
+    if (Buffer.byteLength(input.content, 'utf8') > LIMITS.fileWriteBytes) {
+      throw new ApiError(413, 'FILE_TOO_LARGE', 'The ignore file exceeds the write size limit.');
+    }
+    await this.runner.writeFile(project.id, {
+      path: input.path,
+      content: input.content,
+      mode: 'user',
+      overwrite: true,
+    });
+    return { path: input.path, exists: true, content: input.content };
+  }
+
+  async getInstructionFiles(id: string): Promise<ProjectInstructionFileDto[]> {
+    const project = this.get(id);
+    const files: ProjectInstructionFileDto[] = [];
+    for (const filePath of PROJECT_INSTRUCTION_FILE_PATHS) {
+      const info = await this.runner.getFileInfo(project.id, {
+        path: filePath,
+        mode: 'user',
+      });
+      if (!info.exists) {
+        files.push({ path: filePath, exists: false, content: '' });
+        continue;
+      }
+      if (info.type === 'directory') {
+        throw new ApiError(
+          400,
+          'INVALID_INSTRUCTION_FILE',
+          `${filePath} is a directory, not a file.`,
+        );
+      }
+      const result = await this.runner.readFile(project.id, {
+        path: filePath,
+        mode: 'user',
+      });
+      files.push({
+        path: filePath,
+        exists: true,
+        content: result.binary ? '' : result.content,
+      });
+    }
+    return files;
+  }
+
+  async updateInstructionFile(
+    id: string,
+    input: { path: ProjectInstructionFilePath; content: string },
+  ): Promise<ProjectInstructionFileDto> {
+    const project = this.get(id);
+    if (input.content.includes('\0')) {
+      throw new ApiError(
+        400,
+        'INVALID_INSTRUCTION_FILE',
+        'Instruction files cannot contain null bytes.',
+      );
+    }
+    if (Buffer.byteLength(input.content, 'utf8') > LIMITS.fileWriteBytes) {
+      throw new ApiError(
+        413,
+        'FILE_TOO_LARGE',
+        'The instruction file exceeds the write size limit.',
+      );
+    }
+    await this.runner.writeFile(project.id, {
+      path: input.path,
+      content: input.content,
+      mode: 'user',
+      overwrite: true,
+    });
+    return { path: input.path, exists: true, content: input.content };
+  }
+
   async getContext(projectId: string): Promise<ProjectContextInfo> {
     const project = this.get(projectId);
     const [agentsInstructions, instructionsFile, permissionsFileRaw] = await Promise.all([
-      this.readProjectText(projectId, 'AGENTS.md'),
-      this.readProjectText(projectId, '.rumecode/instructions.md'),
-      this.readProjectText(projectId, '.rumecode/permissions.json'),
+      this.readProjectText(projectId, AGENTS_FILE),
+      this.readProjectText(projectId, PROJECT_INSTRUCTIONS_FILE),
+      this.readProjectText(projectId, PROJECT_PERMISSIONS_FILE),
     ]);
     let permissionsFile: Partial<PermissionMap> = {};
     if (permissionsFileRaw) {

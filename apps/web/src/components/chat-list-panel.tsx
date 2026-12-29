@@ -48,10 +48,18 @@ export function ChatListPanel({
   const setActiveChatId = useUiStore((state) => state.setActiveChatId);
   const setActiveProjectId = useUiStore((state) => state.setActiveProjectId);
   const setMobileSidebarOpen = useUiStore((state) => state.setMobileSidebarOpen);
+  const searchFocusNonce = useUiStore((state) => state.searchFocusNonce);
+  const searchInputRef = React.useRef<HTMLInputElement | null>(null);
   const [query, setQuery] = React.useState('');
   const debouncedQuery = useDebouncedValue(query, 250);
   const [renameChat, setRenameChat] = React.useState<ChatSummaryDto | null>(null);
   const [deleteChat, setDeleteChat] = React.useState<ChatSummaryDto | null>(null);
+
+  React.useEffect(() => {
+    if (mode !== 'search') return;
+    const frame = requestAnimationFrame(() => searchInputRef.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [mode, searchFocusNonce]);
 
   const chatsQuery = useQuery({
     queryKey: ['chats', { q: mode === 'search' ? debouncedQuery : undefined }],
@@ -236,9 +244,11 @@ export function ChatListPanel({
         <div className="relative">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted" />
           <Input
+            ref={searchInputRef}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder={t('sidebar.searchPlaceholder')}
+            aria-label={t('sidebar.search')}
             className="h-8 pl-8 text-xs"
           />
         </div>

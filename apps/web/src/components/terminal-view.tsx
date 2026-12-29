@@ -7,7 +7,12 @@ import { Loader2, WifiOff } from 'lucide-react';
 import { useAppSettings } from '@/context/app-settings';
 import { terminalWebSocketUrl } from '@/lib/api';
 
-type ConnectionState = 'connecting' | 'connected' | 'disconnected' | 'error';
+type ConnectionState = 'connecting' | 'connected' | 'reconnecting' | 'disconnected' | 'error';
+
+const MAX_RECONNECT_ATTEMPTS = 8;
+const BASE_RECONNECT_DELAY_MS = 500;
+const MAX_RECONNECT_DELAY_MS = 8_000;
+const FATAL_CLOSE_CODES = new Set([4400, 4401, 4403, 4404]);
 
 function terminalTheme(isDark: boolean) {
   if (isDark) {
@@ -65,19 +70,23 @@ export function TerminalView({
   projectId,
   active,
   clearSignal,
+  registerClose,
 }: {
   terminalId: string;
   projectId: string;
   active: boolean;
   clearSignal: number;
+  registerClose?: (close: () => void) => () => void;
 }) {
   const { t, settings, isDark } = useAppSettings();
   const containerRef = React.useRef<HTMLDivElement | null>(null);
   const termRef = React.useRef<XTerm | null>(null);
   const fitRef = React.useRef<XFitAddon | null>(null);
-  const socketRef = React.useRef<WebSocket | null>(null);
+  const activeRef = React.useRef(active);
+  activeRef.current = active;
   const [connection, setConnection] = React.useState<ConnectionState>('connecting');
   const [errorText, setErrorText] = React.useState<string | null>(null);
+  const [reconnectAttempt, setReconnectAttempt] = React.useState(0);
 
   React.useEffect(() => {
     let disposed = false;
@@ -85,6 +94,58 @@ export function TerminalView({
     let resizeFrame = 0;
     let dataDisposable: { dispose: () => void } | null = null;
     let resizeDisposable: { dispose: () => void } | null = null;
+    let activeSocket: WebSocket | null = null;
+    let reconnectTimer: number | null = null;
+    let reconnectAttempts = 0;
+    let lastSeq = 0;
+    let terminalGone = false;
+    let fatalError = false;
+    let unregisterClose: (() => void) | undefined;
+
+    setConnection('connecting');
+    setErrorText(null);
+    setReconnectAttempt(0);
+
+    const send = (payload: Record<string, unknown>): void => {
+      const socket = activeSocket;
+      if (!socket || socket.readyState !== WebSocket.OPEN) return;
+      try {
+        socket.send(JSON.stringify(payload));
+      } catch {
+        // Ignore socket write errors; close handling updates the UI.
+      }
+    };
+
+    const clearReconnectTimer = (): void => {
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+    };
+
+    const closeActiveSocket = (): void => {
+      const socket = activeSocket;
+      activeSocket = null;
+      if (!socket) return;
+      socket.onopen = null;
+      socket.onmessage = null;
+      socket.onclose = null;
+      try {
+        socket.close(1000);
+      } catch {
+        // Ignore close errors.
+      }
+    };
+
+    unregisterClose = registerClose?.(() => {
+      const socket = activeSocket;
+      if (!socket || socket.readyState !== WebSocket.OPEN) return;
+      try {
+        socket.send(JSON.stringify({ type: 'close' }));
+      } catch {
+        // The socket may already be closing.
+      }
+    });
 
     const start = async () => {
       const container = containerRef.current;
@@ -117,18 +178,6 @@ export function TerminalView({
         // The panel may still be laying out.
       }
 
-      const socket = new WebSocket(terminalWebSocketUrl(projectId));
-      socketRef.current = socket;
-
-      const send = (payload: Record<string, unknown>): void => {
-        if (socket.readyState !== WebSocket.OPEN) return;
-        try {
-          socket.send(JSON.stringify(payload));
-        } catch {
-          // Ignore socket write errors; close handling updates the UI.
-        }
-      };
-
       dataDisposable = terminal.onData((data) => {
         send({ type: 'input', data });
       });
@@ -154,57 +203,134 @@ export function TerminalView({
         return true;
       });
 
-      socket.onopen = () => {
+      function connect(): void {
         if (disposed) return;
-        setConnection('connecting');
-        try {
-          fit.fit();
-        } catch {
-          // Ignore layout errors.
-        }
-        send({ type: 'resize', cols: terminal.cols, rows: terminal.rows });
-      };
-      socket.onmessage = (event) => {
-        if (disposed) return;
-        let payload: { type?: string; data?: string; message?: string; code?: string; exitCode?: number; signal?: number };
-        try {
-          payload = JSON.parse(String(event.data)) as typeof payload;
-        } catch {
-          terminal.write(String(event.data));
+        if (
+          activeSocket &&
+          (activeSocket.readyState === WebSocket.CONNECTING ||
+            activeSocket.readyState === WebSocket.OPEN)
+        ) {
           return;
         }
-        if (payload.type === 'ready') {
-          setConnection('connected');
-          setErrorText(null);
-          terminal.focus();
-        } else if (payload.type === 'output' && typeof payload.data === 'string') {
-          terminal.write(payload.data);
-        } else if (payload.type === 'error') {
-          const message = payload.message ?? 'Terminal error';
-          setConnection('error');
-          setErrorText(message);
-          terminal.writeln(`\r\n[${payload.code ?? 'ERROR'}] ${message}`);
-        } else if (payload.type === 'exit') {
-          terminal.writeln(
-            `\r\n[${t('terminal.exit', { code: payload.exitCode ?? payload.signal ?? 0 })}]`,
-          );
-          setConnection('disconnected');
+        clearReconnectTimer();
+        let socket: WebSocket;
+        try {
+          socket = new WebSocket(terminalWebSocketUrl(projectId, terminalId, lastSeq));
+        } catch {
+          scheduleReconnect();
+          return;
         }
-      };
-      socket.onerror = () => {
+        activeSocket = socket;
+
+        socket.onopen = () => {
+          if (disposed || activeSocket !== socket) return;
+          try {
+            fit.fit();
+          } catch {
+            // Ignore layout errors.
+          }
+          send({ type: 'resize', cols: terminal.cols, rows: terminal.rows });
+        };
+        socket.onmessage = (event) => {
+          if (disposed || activeSocket !== socket) return;
+          let payload: {
+            type?: string;
+            data?: string;
+            message?: string;
+            code?: string;
+            exitCode?: number;
+            signal?: number;
+            seq?: number;
+          };
+          try {
+            payload = JSON.parse(String(event.data)) as typeof payload;
+          } catch {
+            terminal.write(String(event.data));
+            return;
+          }
+          if (payload.type === 'ready') {
+            reconnectAttempts = 0;
+            setReconnectAttempt(0);
+            setConnection('connected');
+            setErrorText(null);
+            try {
+              fit.fit();
+            } catch {
+              // Ignore layout errors.
+            }
+            send({ type: 'resize', cols: terminal.cols, rows: terminal.rows });
+            if (activeRef.current) terminal.focus();
+          } else if (payload.type === 'output' && typeof payload.data === 'string') {
+            if (
+              typeof payload.seq === 'number' &&
+              Number.isFinite(payload.seq) &&
+              payload.seq > lastSeq
+            ) {
+              lastSeq = payload.seq;
+            }
+            terminal.write(payload.data);
+          } else if (payload.type === 'error') {
+            const message = payload.message ?? 'Terminal error';
+            fatalError = true;
+            setConnection('error');
+            setErrorText(message);
+            terminal.writeln(`\r\n[${payload.code ?? 'ERROR'}] ${message}`);
+          } else if (payload.type === 'exit') {
+            terminalGone = true;
+            terminal.writeln(
+              `\r\n[${t('terminal.exit', { code: payload.exitCode ?? payload.signal ?? 0 })}]`,
+            );
+            setConnection('disconnected');
+          }
+        };
+        socket.onclose = (event) => {
+          if (disposed || activeSocket !== socket) return;
+          activeSocket = null;
+          if (terminalGone) {
+            setConnection('disconnected');
+            return;
+          }
+          if (fatalError) {
+            setConnection('error');
+            return;
+          }
+          if (FATAL_CLOSE_CODES.has(event.code)) {
+            fatalError = true;
+            setConnection('error');
+            setErrorText(t('terminal.disconnected'));
+            return;
+          }
+          scheduleReconnect();
+        };
+      }
+
+      function scheduleReconnect(): void {
         if (disposed) return;
-        setConnection('error');
-        setErrorText(t('terminal.disconnected'));
-      };
-      socket.onclose = () => {
-        if (disposed) return;
-        setConnection((current) => (current === 'connected' ? 'disconnected' : current));
-      };
+        if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
+          setConnection('error');
+          setErrorText(t('terminal.reconnectFailed'));
+          return;
+        }
+        reconnectAttempts += 1;
+        setReconnectAttempt(reconnectAttempts);
+        setConnection('reconnecting');
+        setErrorText(null);
+        const delay = Math.min(
+          MAX_RECONNECT_DELAY_MS,
+          BASE_RECONNECT_DELAY_MS * 2 ** (reconnectAttempts - 1),
+        );
+        reconnectTimer = window.setTimeout(() => {
+          reconnectTimer = null;
+          connect();
+        }, delay);
+      }
+
+      connect();
 
       resizeObserver = new ResizeObserver(() => {
         if (resizeFrame) cancelAnimationFrame(resizeFrame);
         resizeFrame = requestAnimationFrame(() => {
-          if (disposed || !active) return;
+          if (disposed || !activeRef.current) return;
           try {
             fit.fit();
           } catch {
@@ -224,18 +350,13 @@ export function TerminalView({
 
     return () => {
       disposed = true;
+      clearReconnectTimer();
+      unregisterClose?.();
       if (resizeFrame) cancelAnimationFrame(resizeFrame);
       resizeObserver?.disconnect();
       dataDisposable?.dispose();
       resizeDisposable?.dispose();
-      if (socketRef.current) {
-        try {
-          socketRef.current.close();
-        } catch {
-          // Ignore close errors.
-        }
-        socketRef.current = null;
-      }
+      closeActiveSocket();
       if (termRef.current) {
         termRef.current.dispose();
         termRef.current = null;
@@ -284,14 +405,29 @@ export function TerminalView({
     <div className="relative h-full w-full overflow-hidden bg-background">
       <div ref={containerRef} className="h-full w-full" />
       {connection !== 'connected' ? (
-        <div className="pointer-events-none absolute right-2 top-2 flex items-center gap-1.5 rounded-md border border-border bg-surface/95 px-2 py-1 text-[10px] text-muted shadow-sm">
-          {connection === 'connecting' ? <Loader2 className="size-3 animate-spin" /> : <WifiOff className="size-3" />}
+        <div
+          className={`pointer-events-none absolute right-2 top-2 flex items-center gap-1.5 rounded-md border bg-surface/95 px-2 py-1 text-[10px] shadow-sm ${
+            connection === 'reconnecting'
+              ? 'border-warning/30 text-warning'
+              : 'border-border text-muted'
+          }`}
+        >
+          {connection === 'connecting' || connection === 'reconnecting' ? (
+            <Loader2 className="size-3 animate-spin" />
+          ) : (
+            <WifiOff className="size-3" />
+          )}
           <span>
             {connection === 'connecting'
               ? t('terminal.connecting')
-              : connection === 'error'
-                ? errorText ?? t('terminal.disconnected')
-                : t('terminal.disconnected')}
+              : connection === 'reconnecting'
+                ? t('terminal.reconnecting', {
+                    attempt: reconnectAttempt,
+                    max: MAX_RECONNECT_ATTEMPTS,
+                  })
+                : connection === 'error'
+                  ? errorText ?? t('terminal.disconnected')
+                  : t('terminal.disconnected')}
           </span>
         </div>
       ) : null}

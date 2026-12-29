@@ -3,12 +3,16 @@ import { desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   createId,
+  checkpointRestoreRequestSchema,
   fileCreateSchema,
   fileDeleteSchema,
   fileMoveSchema,
   fileWriteSchema,
   gitCloneSchema,
   projectCreateSchema,
+  projectIgnoreFileUpdateSchema,
+  projectInstructionFileUpdateSchema,
+  projectPermissionsUpdateSchema,
   projectUpdateSchema,
   type CheckpointDto,
 } from '@rumecode/shared';
@@ -35,7 +39,7 @@ const gitCommitSchema = z.object({
   message: z.string().trim().min(1).max(5000),
 });
 const gitBranchSchema = z.object({
-  action: z.enum(['list', 'create', 'switch']).default('list'),
+  action: z.enum(['list', 'create', 'switch', 'delete']).default('list'),
   name: z.string().min(1).max(200).optional(),
 });
 const checkpointCreateSchema = z.object({
@@ -43,6 +47,8 @@ const checkpointCreateSchema = z.object({
 });
 
 function mapCheckpoint(row: typeof checkpointsTable.$inferSelect): CheckpointDto {
+  const rawKind = row.kind;
+  const kind = rawKind === 'snapshot' || rawKind === 'changes' ? rawKind : null;
   return {
     id: row.id,
     projectId: row.projectId,
@@ -51,6 +57,9 @@ function mapCheckpoint(row: typeof checkpointsTable.$inferSelect): CheckpointDto
     label: row.label,
     createdAt: row.createdAt,
     restoredAt: row.restoredAt,
+    kind,
+    fileCount: row.fileCount,
+    totalBytes: row.totalBytes,
   };
 }
 
@@ -126,6 +135,39 @@ export async function registerProjectRoutes(
     const id = routeString(request, 'id');
     const input = parseBody(request, favoriteSchema);
     return { project: context.projects.setFavorite(id, input.favorite) };
+  });
+
+  app.get('/api/projects/:id/permissions', async (request) => {
+    const id = routeString(request, 'id');
+    return { permissions: await context.projects.getPermissions(id) };
+  });
+
+  app.put('/api/projects/:id/permissions', async (request) => {
+    const id = routeString(request, 'id');
+    const input = parseBody(request, projectPermissionsUpdateSchema);
+    return { permissions: await context.projects.updatePermissions(id, input.permissions) };
+  });
+
+  app.get('/api/projects/:id/ignore-files', async (request) => {
+    const id = routeString(request, 'id');
+    return { files: await context.projects.getIgnoreFiles(id) };
+  });
+
+  app.put('/api/projects/:id/ignore-files', async (request) => {
+    const id = routeString(request, 'id');
+    const input = parseBody(request, projectIgnoreFileUpdateSchema);
+    return { file: await context.projects.updateIgnoreFile(id, input) };
+  });
+
+  app.get('/api/projects/:id/instruction-files', async (request) => {
+    const id = routeString(request, 'id');
+    return { files: await context.projects.getInstructionFiles(id) };
+  });
+
+  app.put('/api/projects/:id/instruction-files', async (request) => {
+    const id = routeString(request, 'id');
+    const input = parseBody(request, projectInstructionFileUpdateSchema);
+    return { file: await context.projects.updateInstructionFile(id, input) };
   });
 
   app.delete('/api/projects/:id', async (request) => {
@@ -339,6 +381,21 @@ export async function registerProjectRoutes(
     return context.runner.gitUnstage(id, input.paths);
   });
 
+  app.post('/api/projects/:id/git/commit-message', async (request) => {
+    const id = routeString(request, 'id');
+    return context.commitMessage.generate(id);
+  });
+
+  app.post('/api/projects/:id/git/push', async (request) => {
+    const id = routeString(request, 'id');
+    return context.runner.gitPush(id);
+  });
+
+  app.post('/api/projects/:id/git/pull', async (request) => {
+    const id = routeString(request, 'id');
+    return context.runner.gitPull(id);
+  });
+
   app.post('/api/projects/:id/git/commit', async (request) => {
     const id = routeString(request, 'id');
     const input = parseBody(request, gitCommitSchema);
@@ -369,8 +426,8 @@ export async function registerProjectRoutes(
     const input = parseBody(request, checkpointCreateSchema);
     const checkpointId = createId('checkpoint');
     const label = input.label ?? 'Manual checkpoint';
-    await context.runner.createCheckpointMarker(id, checkpointId);
-    const now = Date.now();
+    const snapshot = await context.runner.createCheckpointSnapshot(id, checkpointId);
+    const now = snapshot.createdAt;
     context.db
       .insert(checkpointsTable)
       .values({
@@ -381,6 +438,9 @@ export async function registerProjectRoutes(
         label,
         createdAt: now,
         restoredAt: null,
+        kind: 'snapshot',
+        fileCount: snapshot.fileCount,
+        totalBytes: snapshot.totalBytes,
       })
       .run();
     const row = context.db
@@ -389,6 +449,20 @@ export async function registerProjectRoutes(
       .where(eq(checkpointsTable.id, checkpointId))
       .get()!;
     return { checkpoint: mapCheckpoint(row) };
+  });
+
+  app.get('/api/projects/:id/checkpoints/:checkpointId/preview', async (request) => {
+    const id = routeString(request, 'id');
+    const checkpointId = routeString(request, 'checkpointId');
+    const checkpoint = context.db
+      .select()
+      .from(checkpointsTable)
+      .where(eq(checkpointsTable.id, checkpointId))
+      .get();
+    if (!checkpoint || checkpoint.projectId !== id) {
+      throw notFound('CHECKPOINT_NOT_FOUND', 'Checkpoint was not found in this project.');
+    }
+    return context.runner.previewCheckpoint(id, checkpointId);
   });
 
   app.post('/api/projects/:id/checkpoints/:checkpointId/restore', async (request) => {
@@ -402,7 +476,8 @@ export async function registerProjectRoutes(
     if (!checkpoint || checkpoint.projectId !== id) {
       throw notFound('CHECKPOINT_NOT_FOUND', 'Checkpoint was not found in this project.');
     }
-    const result = await context.runner.restoreCheckpoint(id, checkpointId);
+    const input = parseBody(request, checkpointRestoreRequestSchema);
+    const result = await context.runner.restoreCheckpoint(id, checkpointId, input.paths);
     context.db
       .update(checkpointsTable)
       .set({ restoredAt: Date.now() })

@@ -223,6 +223,24 @@ function ensureDependencies(appRoot) {
   );
 }
 
+function ensureWebAssets(appRoot) {
+  const webDir = path.join(appRoot, 'apps', 'web');
+  const script = path.join(webDir, 'scripts', 'prepare-monaco.mjs');
+  if (!fsSync.existsSync(script)) return;
+  const result = spawnSync(process.execPath, [script], {
+    cwd: webDir,
+    stdio: 'inherit',
+  });
+  if (result.error || result.status !== 0) {
+    throw new Error(
+      tr(
+        'Could not prepare the local Monaco editor assets for the Web UI.',
+        'Web UI 用のローカル Monaco エディターアセットを準備できませんでした。',
+      ),
+    );
+  }
+}
+
 async function prepareDataDir(dataDir) {
   const dirs = {
     root: dataDir,
@@ -610,6 +628,7 @@ async function main() {
   );
   const dirs = await prepareDataDir(dataDir);
   ensureDependencies(appRoot);
+  ensureWebAssets(appRoot);
 
   const sandbox = sandboxStatus();
   const usedPorts = new Set();

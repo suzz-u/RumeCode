@@ -1,13 +1,14 @@
 import type { FastifyInstance } from 'fastify';
 import {
   loginSchema,
+  passwordChangeSchema,
   providerDraftSchema,
   setupSchema,
 } from '@rumecode/shared';
 import { APP_VERSION, APP_NAME } from '@rumecode/shared';
 import type { AppContext } from '../context';
 import { unauthorized } from '../lib/errors';
-import { parseBody } from '../lib/http';
+import { parseBody, routeString } from '../lib/http';
 
 export async function registerPublicRoutes(
   app: FastifyInstance,
@@ -68,6 +69,53 @@ export async function registerPublicRoutes(
     context.auth.logout(request);
     context.auth.clearSessionCookie(reply);
     return { ok: true };
+  });
+
+  app.post(
+    '/api/auth/password',
+    { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } },
+    async (request) => {
+      if (!request.authUser || !request.authSessionId) {
+        throw unauthorized('Sign in to continue.');
+      }
+      const input = parseBody(request, passwordChangeSchema);
+      await context.auth.changePassword({
+        userId: request.authUser.id,
+        currentSessionId: request.authSessionId,
+        currentPassword: input.currentPassword,
+        newPassword: input.newPassword,
+      });
+      return { ok: true };
+    },
+  );
+
+  app.get('/api/auth/sessions', async (request) => {
+    if (!request.authUser || !request.authSessionId) {
+      throw unauthorized('Sign in to continue.');
+    }
+    return {
+      sessions: context.auth.listSessions(request.authUser.id, request.authSessionId),
+    };
+  });
+
+  app.delete('/api/auth/sessions/:id', async (request) => {
+    if (!request.authUser || !request.authSessionId) {
+      throw unauthorized('Sign in to continue.');
+    }
+    const sessionId = routeString(request, 'id');
+    context.auth.revokeSession(request.authUser.id, request.authSessionId, sessionId);
+    return { ok: true };
+  });
+
+  app.post('/api/auth/sessions/revoke-others', async (request) => {
+    if (!request.authUser || !request.authSessionId) {
+      throw unauthorized('Sign in to continue.');
+    }
+    const revoked = context.auth.revokeOtherSessions(
+      request.authUser.id,
+      request.authSessionId,
+    );
+    return { ok: true, revoked };
   });
 
   app.get('/api/auth/me', async (request) => {

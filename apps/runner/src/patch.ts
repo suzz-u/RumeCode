@@ -16,6 +16,7 @@ import { withProjectLock } from './lock';
 import {
   beginCheckpointOperation,
   finishCheckpointOperation,
+  recordUserEdits,
   type BeginCheckpointOperation,
 } from './checkpoints';
 import { writeBufferAtomic } from './file-write';
@@ -264,6 +265,7 @@ export async function applyPatchOperation(
       }
     }
 
+    const appliedActuals = new Set<string>();
     try {
       for (const plan of plans) {
         if (plan.action.delete) {
@@ -272,6 +274,7 @@ export async function applyPatchOperation(
           const mode = plan.action.mode ?? plan.existingMode ?? 0o644;
           await writeBufferAtomic(plan.absolutePath, Buffer.from(plan.action.content ?? '', 'utf8'), mode);
         }
+        appliedActuals.add(plan.actualRelative);
       }
     } finally {
       for (const operation of checkpointOperations) {
@@ -280,6 +283,9 @@ export async function applyPatchOperation(
         } catch {
           // The checkpoint stays pending; restore will preserve the current file and report a conflict.
         }
+      }
+      if (input.mode === 'user' && appliedActuals.size > 0) {
+        await recordUserEdits(workspaceRoot, projectId, [...appliedActuals]);
       }
     }
 

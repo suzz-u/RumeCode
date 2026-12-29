@@ -146,7 +146,19 @@ export const PROJECT_CONFIG_FILE = '.rumecode/config.json';
 export const PROJECT_INSTRUCTIONS_FILE = '.rumecode/instructions.md';
 export const PROJECT_PERMISSIONS_FILE = '.rumecode/permissions.json';
 export const PROJECT_IGNORE_FILE = '.rumecode/ignore';
+export const PROJECT_IGNORE_FILE_PATHS = [
+  '.gitignore',
+  '.rumecodeignore',
+  PROJECT_IGNORE_FILE,
+] as const;
+export type ProjectIgnoreFilePath = (typeof PROJECT_IGNORE_FILE_PATHS)[number];
 export const AGENTS_FILE = 'AGENTS.md';
+export const PROJECT_INSTRUCTION_FILE_PATHS = [
+  AGENTS_FILE,
+  PROJECT_INSTRUCTIONS_FILE,
+] as const;
+export type ProjectInstructionFilePath =
+  (typeof PROJECT_INSTRUCTION_FILE_PATHS)[number];
 
 export const RUNNER_HEADER = 'x-rumecode-runner-token';
 

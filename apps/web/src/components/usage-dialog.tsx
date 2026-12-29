@@ -10,6 +10,10 @@ import {
 import {
   AlertTriangle,
   BarChart3,
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  Coins,
   Download,
   Loader2,
   RefreshCw,
@@ -33,14 +37,20 @@ import type {
 } from '@rumecode/shared';
 import type { MessageKey } from '@rumecode/i18n';
 import { useAppSettings } from '@/context/app-settings';
+import { useMonthlyUsage } from '@/hooks/use-monthly-usage';
 import { api, triggerBlobDownload } from '@/lib/api';
 import {
   formatCompactNumber,
   formatCost,
+  formatDate,
   formatDateTime,
   formatDuration,
   formatNumber,
 } from '@/lib/format';
+import {
+  evaluateMonthlyBudget,
+  formatBudgetPercent,
+} from '@/lib/monthly-budget';
 import { useToast } from './toast';
 
 const RANGES: Array<{ value: UsageRange; labelKey: MessageKey }> = [
@@ -267,6 +277,7 @@ export function UsageDialog({
   const queryClient = useQueryClient();
 
   const [range, setRange] = React.useState<UsageRange>('7d');
+  const [offset, setOffset] = React.useState(0);
   const [projectId, setProjectId] = React.useState('');
   const [providerId, setProviderId] = React.useState('');
   const [modelId, setModelId] = React.useState('');
@@ -300,13 +311,16 @@ export function UsageDialog({
     staleTime: 30_000,
   });
   const usageQuery = useQuery({
-    queryKey: ['usage', range, filters],
-    queryFn: () => api.usageDashboard(range, filters),
+    queryKey: ['usage', range, filters, offset],
+    queryFn: () => api.usageDashboard(range, filters, offset),
     enabled: open,
     staleTime: 15_000,
     placeholderData: keepPreviousData,
     retry: 1,
   });
+  const monthlyUsageQuery = useMonthlyUsage(
+    open && settings.monthlyCostBudgetUsd !== null,
+  );
 
   const projects = projectsQuery.data?.projects ?? [];
   const providers = providersQuery.data?.providers ?? [];
@@ -315,6 +329,13 @@ export function UsageDialog({
     (model) => !providerId || model.providerId === providerId,
   );
   const dashboard = usageQuery.data;
+  const monthlyBudget =
+    monthlyUsageQuery.data && settings.monthlyCostBudgetUsd !== null
+      ? evaluateMonthlyBudget(
+          monthlyUsageQuery.data.costUsd,
+          settings.monthlyCostBudgetUsd,
+        )
+      : null;
 
   const limitsResults = useQueries({
     queries: providers.map((provider) => ({
@@ -333,8 +354,9 @@ export function UsageDialog({
   const exportUsage = async (format: 'csv' | 'json') => {
     setExporting(format);
     try {
-      const blob = await api.exportUsage(range, format, filters);
-      triggerBlobDownload(blob, `rumecode-usage-${range}.${format}`);
+      const blob = await api.exportUsage(range, format, filters, offset);
+      const periodSuffix = range === 'all' || offset === 0 ? range : `${range}-${offset}`;
+      triggerBlobDownload(blob, `rumecode-usage-${periodSuffix}.${format}`);
       toast({ title: t('usage.exported'), variant: 'success' });
     } catch (error) {
       toast({
@@ -448,26 +470,90 @@ export function UsageDialog({
 
         <div className="shrink-0 space-y-2 border-b border-border bg-surface px-4 py-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1" role="tablist" aria-label={t('usage.title')}>
-              {RANGES.map((item) => {
-                const active = range === item.value;
-                return (
-                  <button
-                    key={item.value}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => setRange(item.value)}
-                    className={`h-7 rounded-md border px-2.5 text-xs transition-colors ${
-                      active
-                        ? 'border-accent/40 bg-accent/10 text-accent'
-                        : 'border-border text-muted hover:bg-hover hover:text-foreground'
-                    }`}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div
+                className="flex flex-wrap items-center gap-1"
+                role="tablist"
+                aria-label={t('usage.title')}
+              >
+                {RANGES.map((item) => {
+                  const active = range === item.value;
+                  return (
+                    <button
+                      key={item.value}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => {
+                        setRange(item.value);
+                        setOffset(0);
+                      }}
+                      className={`h-7 rounded-md border px-2.5 text-xs transition-colors ${
+                        active
+                          ? 'border-accent/40 bg-accent/10 text-accent'
+                          : 'border-border text-muted hover:bg-hover hover:text-foreground'
+                      }`}
+                    >
+                      {t(item.labelKey)}
+                    </button>
+                  );
+                })}
+              </div>
+              {range !== 'all' ? (
+                <div className="flex flex-wrap items-center gap-1">
+                  <Button
+                    variant="outline"
+                    size="icon-sm"
+                    className="size-7"
+                    onClick={() => setOffset((current) => current + 1)}
+                    aria-label={t('usage.previousPeriod')}
+                    title={t('usage.previousPeriod')}
                   >
-                    {t(item.labelKey)}
-                  </button>
-                );
-              })}
+                    <ChevronLeft />
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="icon-sm"
+                    className="size-7"
+                    onClick={() => setOffset((current) => Math.max(0, current - 1))}
+                    disabled={offset === 0}
+                    aria-label={t('usage.nextPeriod')}
+                    title={t('usage.nextPeriod')}
+                  >
+                    <ChevronRight />
+                  </Button>
+                  <span
+                    className="inline-flex items-center gap-1 px-1 text-[11px] text-muted"
+                    title={t('usage.periodLabel')}
+                  >
+                    <CalendarDays className="size-3.5 shrink-0" />
+                    {dashboard &&
+                    dashboard.range === range &&
+                    dashboard.offset === offset &&
+                    dashboard.periodStart !== null &&
+                    dashboard.periodEnd !== null ? (
+                      <span>
+                        {t('usage.periodRange', {
+                          start: formatDate(
+                            dashboard.periodStart,
+                            locale,
+                            settings.timezone,
+                            settings.dateFormat,
+                          ),
+                          end: formatDate(
+                            dashboard.periodEnd,
+                            locale,
+                            settings.timezone,
+                            settings.dateFormat,
+                          ),
+                        })}
+                      </span>
+                    ) : (
+                      <span>{t('common.loading')}</span>
+                    )}
+                  </span>
+                </div>
+              ) : null}
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
               <Button
@@ -576,6 +662,81 @@ export function UsageDialog({
         </div>
 
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+          {monthlyBudget ? (
+            <div
+              className={`rounded-md border p-3 ${
+                monthlyBudget.level === 'limit'
+                  ? 'border-destructive/30 bg-destructive/5'
+                  : monthlyBudget.level === 'warning'
+                    ? 'border-warning/30 bg-warning/5'
+                    : 'border-border bg-background'
+              }`}
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <h3 className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                    {monthlyBudget.level === 'ok' ? (
+                      <Coins className="size-3.5 text-muted" />
+                    ) : (
+                      <AlertTriangle
+                        className={`size-3.5 ${
+                          monthlyBudget.level === 'limit'
+                            ? 'text-destructive'
+                            : 'text-warning'
+                        }`}
+                      />
+                    )}
+                    {t('usage.monthlyBudget')}
+                  </h3>
+                  <p className="mt-1 max-w-xl text-[11px] leading-4 text-muted">
+                    {t('usage.monthlyBudgetNote')}
+                  </p>
+                </div>
+                <Badge
+                  variant={
+                    monthlyBudget.level === 'limit'
+                      ? 'destructive'
+                      : monthlyBudget.level === 'warning'
+                        ? 'warning'
+                        : 'success'
+                  }
+                >
+                  {t(
+                    monthlyBudget.level === 'limit'
+                      ? 'usage.monthlyBudgetLimit'
+                      : monthlyBudget.level === 'warning'
+                        ? 'usage.monthlyBudgetWarning'
+                        : 'usage.monthlyBudgetWithin',
+                  )}
+                </Badge>
+              </div>
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <span className="font-medium text-foreground">
+                  {t('usage.monthlyBudgetUsage', {
+                    used: formatCost(monthlyBudget.costUsd, locale),
+                    limit: formatCost(monthlyBudget.budgetUsd, locale),
+                    percent: formatBudgetPercent(monthlyBudget.percent),
+                  })}
+                </span>
+                <span className="text-muted">
+                  {t('usage.monthlyBudgetEstimatedTag')}
+                </span>
+              </div>
+              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-hover">
+                <div
+                  className={`h-full rounded-full ${
+                    monthlyBudget.level === 'limit'
+                      ? 'bg-destructive'
+                      : monthlyBudget.level === 'warning'
+                        ? 'bg-warning'
+                        : 'bg-accent'
+                  }`}
+                  style={{ width: `${clampPercent(monthlyBudget.percent)}%` }}
+                />
+              </div>
+            </div>
+          ) : null}
+
           {usageQuery.isLoading ? (
             <div className="space-y-3">
               <div className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-5">
@@ -615,7 +776,11 @@ export function UsageDialog({
 
           {!usageQuery.isLoading && !usageQuery.isError && !hasUsage ? (
             <div className="rounded-md border border-border bg-background px-4 py-8 text-center">
-              <p className="text-sm font-medium text-foreground">{t('usage.noData')}</p>
+              <p className="text-sm font-medium text-foreground">
+                {range !== 'all' && offset > 0
+                  ? t('usage.noDataPeriod')
+                  : t('usage.noData')}
+              </p>
               <p className="mx-auto mt-1 max-w-lg text-xs leading-5 text-muted">
                 {t('usage.estimatedNote')}
               </p>

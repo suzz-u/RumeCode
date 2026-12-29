@@ -1,6 +1,7 @@
-import { and, desc, eq, gte } from 'drizzle-orm';
+import { and, desc, eq, gte, lt } from 'drizzle-orm';
 import type {
   ChatUsageSummary,
+  MonthlyUsageDto,
   PermissionMap,
   UsageBreakdown,
   UsageBucket,
@@ -107,6 +108,12 @@ function startOfLocalDay(timeZone: string, daysBack: number): Date {
   );
 }
 
+function startOfLocalMonth(timeZone: string): Date {
+  const now = new Date();
+  const parts = zonedParts(now, timeZone);
+  return zonedTimeToUtc(parts.year, parts.month, 1, 0, 0, 0, timeZone);
+}
+
 export function rangeSince(range: UsageRange, timeZone: string): Date | null {
   switch (range) {
     case 'today':
@@ -130,6 +137,55 @@ function rangeDays(range: UsageRange): number | null {
 export function parseUsageRange(value: string | undefined): UsageRange {
   if (value === 'today' || value === '7d' || value === '30d' || value === 'all') return value;
   return '30d';
+}
+
+export function parseUsageOffset(value: string | undefined): number {
+  if (!value) return 0;
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) return 0;
+  return Math.min(parsed, 100_000);
+}
+
+interface UsageWindow {
+  offset: number;
+  days: number | null;
+  start: Date | null;
+  endExclusive: Date | null;
+  periodStart: Date | null;
+  periodEnd: Date | null;
+  canGoNext: boolean;
+}
+
+function resolveUsageWindow(
+  range: UsageRange,
+  timeZone: string,
+  offset: number,
+): UsageWindow {
+  const days = rangeDays(range);
+  if (days === null) {
+    return {
+      offset: 0,
+      days: null,
+      start: null,
+      endExclusive: null,
+      periodStart: null,
+      periodEnd: null,
+      canGoNext: false,
+    };
+  }
+  const normalizedOffset = Math.max(0, Math.floor(offset));
+  const start = startOfLocalDay(timeZone, days - 1 + normalizedOffset * days);
+  const endExclusive = startOfLocalDay(timeZone, normalizedOffset * days - 1);
+  const periodEnd = startOfLocalDay(timeZone, normalizedOffset * days);
+  return {
+    offset: normalizedOffset,
+    days,
+    start,
+    endExclusive,
+    periodStart: start,
+    periodEnd,
+    canGoNext: normalizedOffset > 0,
+  };
 }
 
 function emptyTotals(): UsageTotals {
@@ -201,11 +257,18 @@ export function computeChatUsage(db: RumeDatabase, chatId: string): ChatUsageSum
 export class UsageService {
   constructor(private readonly db: RumeDatabase) {}
 
-  private queryRows(range: UsageRange, filters: UsageFilters): { since: Date | null; rows: UsageRow[] } {
+  private queryRows(
+    range: UsageRange,
+    filters: UsageFilters,
+    offset = 0,
+  ): { window: UsageWindow; rows: UsageRow[] } {
     const settings = getSettings(this.db);
-    const since = rangeSince(range, settings.timezone);
+    const window = resolveUsageWindow(range, settings.timezone, offset);
     const conditions = [];
-    if (since) conditions.push(gte(usageTable.createdAt, since.getTime()));
+    if (window.start) conditions.push(gte(usageTable.createdAt, window.start.getTime()));
+    if (window.endExclusive) {
+      conditions.push(lt(usageTable.createdAt, window.endExclusive.getTime()));
+    }
     if (filters.projectId) conditions.push(eq(usageTable.projectId, filters.projectId));
     if (filters.providerId) conditions.push(eq(usageTable.providerId, filters.providerId));
     if (filters.modelId) conditions.push(eq(usageTable.modelDbId, filters.modelId));
@@ -215,13 +278,39 @@ export class UsageService {
       .where(conditions.length > 0 ? and(...conditions) : undefined)
       .orderBy(desc(usageTable.createdAt))
       .all();
-    return { since, rows };
+    return { window, rows };
   }
 
-  dashboard(range: UsageRange, filters: UsageFilters = {}): UsageDashboardDto {
+  monthlyUsage(): MonthlyUsageDto {
+    const settings = getSettings(this.db);
+    const since = startOfLocalMonth(settings.timezone);
+    const rows = this.db
+      .select({ costUsd: usageTable.costUsd, estimated: usageTable.estimated })
+      .from(usageTable)
+      .where(gte(usageTable.createdAt, since.getTime()))
+      .all();
+    let costUsd = 0;
+    let estimatedRequests = 0;
+    for (const row of rows) {
+      costUsd += row.costUsd;
+      if (row.estimated) estimatedRequests += 1;
+    }
+    return {
+      monthStart: since.getTime(),
+      costUsd: Number(costUsd.toFixed(6)),
+      requests: rows.length,
+      estimatedRequests,
+    };
+  }
+
+  dashboard(
+    range: UsageRange,
+    filters: UsageFilters = {},
+    offset = 0,
+  ): UsageDashboardDto {
     const settings = getSettings(this.db);
     const timeZone = settings.timezone;
-    const { since, rows } = this.queryRows(range, filters);
+    const { window, rows } = this.queryRows(range, filters, offset);
     const totals = emptyTotals();
     let durationSum = 0;
     let ttftSum = 0;
@@ -229,10 +318,10 @@ export class UsageService {
     let speedOutput = 0;
     let speedMs = 0;
     const dailyMap = new Map<string, UsageBucket>();
-    const days = rangeDays(range);
+    const days = window.days;
     if (days !== null) {
-      for (let back = days - 1; back >= 0; back -= 1) {
-        const start = startOfLocalDay(timeZone, back);
+      for (let day = days - 1; day >= 0; day -= 1) {
+        const start = startOfLocalDay(timeZone, window.offset * days + day);
         const key = dateKeyForDate(start, timeZone);
         dailyMap.set(key, {
           date: key,
@@ -357,7 +446,11 @@ export class UsageService {
     const daily = [...dailyMap.values()].sort((left, right) => left.date.localeCompare(right.date));
     return {
       range,
-      since: since?.getTime() ?? null,
+      offset: window.offset,
+      since: window.start?.getTime() ?? null,
+      periodStart: window.periodStart?.getTime() ?? null,
+      periodEnd: window.periodEnd?.getTime() ?? null,
+      canGoNext: window.canGoNext,
       totals,
       daily,
       byModel: sortBreakdown(byModel),
@@ -367,8 +460,12 @@ export class UsageService {
     };
   }
 
-  records(range: UsageRange, filters: UsageFilters = {}): UsageRecordDto[] {
-    return this.queryRows(range, filters).rows.map(mapUsageRow);
+  records(
+    range: UsageRange,
+    filters: UsageFilters = {},
+    offset = 0,
+  ): UsageRecordDto[] {
+    return this.queryRows(range, filters, offset).rows.map(mapUsageRow);
   }
 }
 

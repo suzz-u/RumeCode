@@ -168,6 +168,11 @@ export async function registerChatRoutes(
     return context.chats.regenerateLast(id);
   });
 
+  app.post('/api/chats/:id/compact', async (request) => {
+    const id = routeString(request, 'id');
+    return context.agent.compactChat(id);
+  });
+
   app.post('/api/chats/:id/approvals/:toolCallId', async (request) => {
     const id = routeString(request, 'id');
     const toolCallId = routeString(request, 'toolCallId');

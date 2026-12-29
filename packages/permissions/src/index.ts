@@ -54,6 +54,13 @@ export function moreRestrictive(
   return SEVERITY[left] >= SEVERITY[right] ? left : right;
 }
 
+export function isStricterOrEqual(
+  candidate: PermissionDecision,
+  base: PermissionDecision,
+): boolean {
+  return SEVERITY[candidate] >= SEVERITY[base];
+}
+
 export function mergePolicies(...policies: Partial<PermissionMap>[]): PermissionMap {
   const result = Object.fromEntries(
     PERMISSION_KEYS.map((key) => [key, 'allow' as PermissionDecision]),
@@ -111,6 +118,31 @@ export function parseStoredPermissions(value: string | null | undefined): Partia
   } catch {
     return {};
   }
+}
+
+export function serializeProjectPermissionsFile(
+  overrides: Partial<PermissionMap>,
+): Record<string, unknown> {
+  const file: Record<string, unknown> = {};
+  const fs: Record<string, PermissionDecision> = {};
+  if (overrides['fs.read']) fs.read = overrides['fs.read'];
+  if (overrides['fs.write']) fs.write = overrides['fs.write'];
+  if (overrides['fs.delete']) fs.delete = overrides['fs.delete'];
+  if (Object.keys(fs).length > 0) file.fs = fs;
+  if (overrides['command.execute']) {
+    file.command = { execute: overrides['command.execute'] };
+  }
+  if (overrides['git.write']) {
+    file.git = { write: overrides['git.write'] };
+  }
+  if (overrides['task.write']) {
+    file.task = { write: overrides['task.write'] };
+  }
+  if (overrides.network) file.network = overrides.network;
+  if (overrides['checkpoint.restore']) {
+    file.checkpoint = { restore: overrides['checkpoint.restore'] };
+  }
+  return file;
 }
 
 function argumentsObject(args: unknown): Record<string, unknown> {

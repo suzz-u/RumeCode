@@ -46,9 +46,10 @@ project is built and tested.
 - [x] `@rumecode/config`: environment loaders for API, runner and web with safe defaults
 - [x] `@rumecode/security`: AES-256-GCM encryption, Argon2id password hashing, secret
       redaction, path/symlink containment helpers
-- [x] `@rumecode/database`: Drizzle SQLite schema and embedded initial migration
+- [x] `@rumecode/database`: Drizzle SQLite schema and embedded migrations
       (settings, users, sessions, providers, models, projects, project settings, chats,
-      messages, tool calls, agent runs, usage records, tasks, checkpoints)
+      messages, tool calls, agent runs, usage records, tasks, checkpoints; migrations
+      `0002_checkpoint_snapshots` and `0003_chat_cost_limit`)
 - [x] `@rumecode/permissions`: default and restrictive policy merging, project
       `.rumecode/permissions.json` parsing, Ask/Plan/Agent/Auto evaluation and guarded
       command detection
@@ -76,10 +77,25 @@ project is built and tested.
 - [x] Sandboxed commands through `bubblewrap` with timeout, stop, output cap, process
       groups and clean environment; fails with `SANDBOX_UNAVAILABLE` when `bwrap` is
       missing (no host fallback)
-- [x] Sandboxed terminals through `node-pty` + `bubblewrap` over WebSocket
-- [x] Git status/diff/log/show/add/unstage/commit/branch/init/clone (no push)
+- [x] Sandboxed terminals through `node-pty` + `bubblewrap` over WebSocket, keeping
+      PTY sessions for a 60-second grace period after disconnect, reattaching by
+      terminal ID with bounded output replay and terminating on tab close or grace
+      expiry
+- [x] Git status/diff/log/show/add/unstage/commit/push/pull/branch/init/clone; push only
+      the current branch without force, sets `origin` as upstream when none is
+      configured, and reports missing remotes, detached HEAD or no commits honestly;
+      pull is fast-forward only (`--ff-only --no-rebase`), rejects uncommitted local
+      changes, missing upstreams and diverged branches with clear reasons without
+      modifying local changes, and reports the actual number of pulled commits;
+      branches can be safely deleted with `git branch -d`, rejecting the current,
+      missing or unmerged branch with clear reasons and no force option
 - [x] ZIP import with Zip Slip, entry and size checks; ZIP export
-- [x] Checkpoint snapshots and conflict-preserving restore (skips user-modified files)
+- [x] Automatic pre-edit checkpoints and full manual snapshots of editable project files
+      (ignore/secret rules, 5,000-entry and 32 MB limits) with restore preview listing
+      differing files (path, added/modified/deleted, conflict status) and
+      conflict-preserving restore for all files or only selected paths (skips
+      user-modified files tracked in `user-edits.json` and leaves unselected files
+      untouched)
 
 ### API
 
@@ -89,12 +105,69 @@ project is built and tested.
 - [x] Encrypted provider CRUD, draft/saved connection tests, model discovery, quotas
 - [x] Model CRUD, favorites, defaults and fallback validation
 - [x] Project CRUD, clone, ZIP import, favorite, permissions/instructions context
-- [x] File, search, dependency, git, checkpoint and ZIP routes proxied through runner
+- [x] Account security routes: authenticated `POST /api/auth/password` (Argon2id
+      verification of the current password, rate limited, rejects short and unchanged
+      passwords, stores the new hash, keeps the current session and deletes other
+      sessions) and `POST /api/auth/sessions/revoke-others` (deletes other sessions and
+      returns the count); passwords and hashes are never returned or logged
+- [x] Account session list API: `GET /api/auth/sessions` returns the current user's
+      sessions (id, user agent, timestamps, expiry, current flag; no tokens or hashes)
+      and `DELETE /api/auth/sessions/:id` revokes one non-current session with clear
+      errors for the current session or missing IDs
+- [x] Project permission policy API (`GET/PUT /api/projects/:id/permissions`) reading and
+      atomically writing `.rumecode/permissions.json` through the runner, rejecting
+      overrides looser than the global settings with validation details, reporting invalid
+      existing files, and returning global/override/effective policies
+- [x] Project ignore file API (`GET/PUT /api/projects/:id/ignore-files`) returning the
+      contents of `.gitignore`, `.rumecodeignore` and `.rumecode/ignore` (missing files
+      are reported as new empty files), validating the allowed paths, rejecting null
+      bytes and content over the write limit, and saving through the runner's atomic
+      write (new `tests/unit/ignore-files.test.ts` added, not executed here)
+- [x] Project instruction file API (`GET/PUT /api/projects/:id/instruction-files`)
+      returning the contents of `AGENTS.md` and `.rumecode/instructions.md` (missing
+      files are reported as new empty files), validating the allowed paths, rejecting
+      null bytes and content over the write limit, and saving through the runner's
+      atomic write (new `tests/unit/instruction-files.test.ts` added, not executed
+      here)
+- [x] File, search, dependency, git, checkpoint and ZIP routes proxied through runner,
+      including authenticated manual `POST /api/projects/:id/git/pull` for fast-forward
+      pulls
 - [x] Chat CRUD, messages with `@file`/`@folder`/`@git`/`@terminal`/`@selection`
       context, stop/resume/regenerate, duplicates/branches, export
 - [x] Persistent agent loop: tools, approvals, checkpoints, context summarization,
       budget/time/error/loop limits, automatic retries before output, usage records
+- [x] API restart recovery: at startup, agent runs left in `running` or `queued` are
+      detected and paused independently with an `API_RESTARTED` reason, their chats are
+      set to `paused` with the restart reason (localized in the Web UI paused banner),
+      interrupted streaming assistant messages are marked as errors, unfinished tool
+      calls return to `approved` while completed/error/denied/awaiting-approval calls
+      keep their state, and Resume continues from the saved messages, tool-call results
+      and summary without re-executing finished tool calls (new
+      `tests/unit/agent-recovery.test.ts` added, not executed here)
+- [x] Per-chat cost limits: `maxCostUsd` is stored on chats (migration
+      `0003_chat_cost_limit`) and validated in the chat update/send APIs; before each
+      new model step the runner compares cumulative chat usage from usage records
+      against the limit and stops with `COST_LIMIT`, including limit and usage amounts
+- [x] Monthly usage budget: `monthlyCostBudgetUsd` is validated (0–1,000,000, nullable)
+      by the settings schema and saved through the settings API; `GET /api/usage/monthly`
+      sums current-month `usage_records.cost_usd` values (measured and estimated) using
+      the configured timezone (new `tests/unit/monthly-budget.test.ts` added, not
+      executed here)
+- [x] Manual conversation compaction (`POST /api/chats/:id/compact`) using the current
+      chat model and summary prompt, rejecting active/approval/paused chats, updating
+      `summary`/`summaryThroughMessageId`, recording usage and emitting `chat.compacted`
+      SSE events
+- [x] Usage dashboard period navigation: `GET /api/usage` and
+      `GET /api/usage/export` accept an optional `offset` (0 = current period, positive
+      = that many periods earlier, clamped to 0–100,000) and aggregate existing
+      `usage_records` using configured-timezone day boundaries; the response includes
+      `offset`, `periodStart`, `periodEnd` and `canGoNext`. Daily buckets, totals,
+      breakdowns, recent requests and CSV/JSON exports follow the selected period
+      (new `tests/unit/usage-period.test.ts` added, not executed here)
 - [x] SSE chat events with replay ring, usage dashboard/export and full data export
+- [x] AI commit message generation (`POST /api/projects/:id/git/commit-message`)
+      using the project or default model and the runner staged diff, rejecting empty
+      staged diffs, redacting provider errors and recording usage
 - [x] Authenticated terminal WebSocket proxy
 - [x] Update check service (`GET /api/updates/check`) using GitHub Releases with an
       8 second timeout, 10 minute success cache, rate limiting and honest error results
@@ -105,22 +178,84 @@ project is built and tested.
 - [x] Next.js app with custom Node server proxying `/api/*` and `/ws/*` to the API
 - [x] Setup wizard and login screen
 - [x] Resizable desktop workspace, responsive mobile drawers, persisted layout
-- [x] Chat view with streaming, reasoning, tool cards, approvals, tasks and usage
+- [x] Chat view with streaming, reasoning, tool cards, approvals, tasks, usage and
+      manual `/compact` / menu compaction with progress indicator and toasts
+- [x] Chat cost limit dialog from the chat menu (set or clear in USD), persistent
+      limit/usage strip in the chat view, and localized cost-limit errors
+      (new `tests/unit/chat-cost-limit.test.ts` added, not executed here)
 - [x] Composer with mentions, slash commands, file/image attachments and selection context
 - [x] Chat list (search, favorites, pin/rename/duplicate/branch/export/delete)
 - [x] Projects panel (create, clone, ZIP import via button or drag/drop, favorites)
 - [x] File explorer (tree, search, upload, download, create, rename, move, copy, delete)
-- [x] Git panel (init, branch, stage/unstage, commit, history, diff panel)
-- [x] Monaco editor tabs/drafts/save, preview panel, tasks, project info, checkpoints
+- [x] Ignore file editor dialog opened from the file explorer header and Project info:
+      tabs for `.gitignore`, `.rumecodeignore` and `.rumecode/ignore`, current contents
+      loaded per file with missing files shown as new, monospace editor, a visible note
+      that secret files stay excluded regardless of these files, inline load/save
+      errors, disabled controls and spinner while saving, and file tree/search refresh
+      after saving
+- [x] Project instruction file editor dialog opened from the Project info panel:
+      tabs for `AGENTS.md` and `.rumecode/instructions.md`, current contents loaded per
+      file with missing files shown as new, monospace editor, an inline note that saved
+      instructions are included in the agent's prompt starting with the next agent run,
+      inline load/save errors, disabled controls and spinner while saving, and project
+      info, file tree/diffs and file queries refreshed after saving; the agent reads the
+      saved files from the runner at the start of each run
+- [x] Git panel (init, branch, stage/unstage, commit, history, diff panel) with AI
+      commit-message generation into the editable message field (no automatic commit),
+      a manual Push button enabled only with unpushed commits, guarded by a
+      confirmation dialog showing branch and commit count and refreshing Git status
+      after success or failure, and a manual Pull button enabled only when the current
+      branch is behind its upstream, guarded by a confirmation dialog showing branch,
+      incoming commit count and upstream, and refreshing Git status, file tree and
+      diffs after success or failure; the branch menu also lists non-current branches
+      under Delete branch, confirms the branch name, deletes safely through the runner
+      and reports honest success/failure toasts while refreshing branches and status
+- [x] Monaco editor tabs/drafts/save with locally served assets and language workers
+      (`/monaco/vs`, copied at build/prepare time), localized load error with Retry,
+      preview panel, tasks, project info, checkpoint snapshots with file count/size
+      metadata and a restore preview dialog with per-file checkboxes, select all/deselect
+      all, Restore selected and the existing Restore all action reporting restored and
+      skipped conflict counts
+- [x] Project info Permissions section showing global and effective decisions per
+      operation, Allow/Ask/Deny selection with looser options disabled and explained,
+      inherit option, validation error display and save through the permissions API
+- [x] Diff panel with a per-file review list: changes are parsed into file
+      sections (added/modified/deleted/renamed) with path and +/- line counts in a
+      scrollable list, selecting a file shows only its diff while keeping the existing
+      line coloring, the staged/unstaged toggle and refresh, and a banner reports
+      server-side truncation (`tests/unit/diff-parser.test.ts` added, not executed here)
 - [x] Bottom panel: terminals, command output, problems, debug console, client logs
+- [x] Terminal view auto-reconnects after connection loss with exponential backoff
+      (up to 8 attempts), resumes the same runner PTY session, shows a localized
+      reconnecting indicator, and keeps scrollback/output continuity
+- [x] Keyboard shortcuts dialog opened from header help buttons and the `?` key,
+      closed with Esc, with category grouping, a search filter, OS-aware ⌘/Ctrl key
+      labels, and working global shortcuts for new chat, sidebar search focus,
+      settings, sidebar/bottom panel toggles, help, chat send/newline and terminal
+      copy/paste
 - [x] Status bar: model, API state, SSE reconnect, branch, tokens, context, speed,
       TTFT, elapsed, cost
 - [x] Settings dialog: General, Appearance, AI providers, Models, Agent, Permissions,
       Editor, Terminal, Data, About (autosave, export, cache clearing, sign out)
+- [x] Settings → General account card: current/new/confirm password form with
+      validation and rate-limit errors, signed-in session list with current-session
+      badge, per-session sign-out buttons and an updated active count, plus a button to
+      sign out other sessions and report how many were signed out
 - [x] About → App updates card: current version, check for updates, release notes,
       release files, and update instructions for Docker, portable and source editions
 - [x] Usage dialog: range/filters, tiles, daily chart, breakdowns, recent requests,
       CSV/JSON export and provider limit states
+- [x] Usage dialog period navigation: Today, Last 7 days and Last 30 days show Previous
+      and Next period buttons and the displayed start/end dates in the configured
+      timezone; Next is disabled on the current period, Previous can go further back
+      into periods with no data, changing tabs resets to the current period, all-time
+      stays unchanged, exports follow the selected period, and empty periods show an
+      honest no-data message
+- [x] Monthly budget alerts: Settings → Agent includes a monthly cost budget field
+      (blank disables it, validated 0–1,000,000 USD), and when set the Usage dialog card
+      and status bar indicator show the month's spend and percentage with a warning at
+      80% and a limit-reached state at 100%, a note that estimated costs are included,
+      and nothing when no budget is set
 - [x] English/Japanese UI, dark default with light/system themes, local fonts
 - [x] Dark default and persisted theme/font/density/panel preferences
 
@@ -155,28 +290,91 @@ project is built and tested.
 - `pnpm-lock.yaml` is not committed yet; Docker builds use `--no-frozen-lockfile`.
 - No tests or build results have been observed yet. Typecheck/build/lint errors may still
   exist; fix them before tagging a release.
+- The local Monaco asset preparation (`apps/web/scripts/prepare-monaco.mjs`), the
+  `/monaco/vs` static route and the editor Retry UI have not been executed in this
+  workspace (no shell); CI checks that the copied assets exist in the build and portable
+  staging output.
+- Manual conversation compaction (API endpoint, SSE event and UI) has not been executed
+  in this workspace (no shell); typecheck/build and a real provider round-trip remain to
+  be verified.
+- AI commit-message generation (API endpoint and Git panel button) has not been executed
+  in this workspace (no shell); typecheck/build and a real provider round-trip remain to
+  be verified.
+- Password change, session list/individual sign-out and other-session sign-out (API
+  endpoints, Settings → General account card and the auth unit test) have not been
+  executed in this workspace (no shell); typecheck/build and a live login/session
+  round-trip remain to be verified.
+- Per-chat cost limits (migration `0003_chat_cost_limit`, chat update API validation,
+  agent-runner enforcement, chat menu dialog/usage strip and the new chat cost limit
+  unit test) have not been executed in this workspace (no shell); typecheck/build and a
+  live run that reaches the limit remain to be verified.
+- Git Push (runner command, authenticated push route, Git panel button/confirmation and
+  upstream setup) has not been executed in this workspace (no shell); typecheck/build
+  and a real push to a remote remain to be verified.
+- Git Pull (runner fast-forward command, authenticated pull route, Git panel
+  button/confirmation and workspace refresh) has not been executed in this workspace
+  (no shell); typecheck/build and a real fast-forward pull from a remote remain to be
+  verified.
+- Keyboard shortcuts dialog and global shortcut handling have not been executed in this
+  workspace (no shell); typecheck/build and browser-level shortcut checks remain to be
+  verified.
+- The per-file diff review panel (`apps/web/src/lib/diff-parser.ts`,
+  `apps/web/src/components/diff-panel.tsx`) and `tests/unit/diff-parser.test.ts` have not
+  been executed in this workspace (no shell); typecheck/build and browser-level diff
+  checks remain to be verified.
+- Recovery of interrupted agent runs after an API restart (startup pause/cleanup,
+  paused-chat restart reason and Resume from saved tool-call state, plus
+  `tests/unit/agent-recovery.test.ts`) has not been executed in this workspace (no
+  shell); typecheck/build and a restart during a live run remain to be verified.
+- Monthly cost budgets (settings field/validation, `GET /api/usage/monthly` aggregation,
+  Usage dialog card, status bar alert and `tests/unit/monthly-budget.test.ts`) have not
+  been executed in this workspace (no shell); typecheck/build and live 80%/100% threshold
+  checks remain to be verified.
+- The ignore file editor dialog, project ignore file API and
+  `tests/unit/ignore-files.test.ts` have not been executed in this workspace (no shell);
+  typecheck/build and a live edit/save round-trip remain to be verified.
+- The project instruction file editor dialog, instruction file API and
+  `tests/unit/instruction-files.test.ts` have not been executed in this workspace (no
+  shell); typecheck/build and a live edit/save round-trip followed by an agent run
+  remain to be verified.
+- Selective checkpoint restore (runner path filtering, restore preview file list with
+  checkboxes, Restore selected/Restore all actions and the extended
+  `tests/unit/checkpoints.test.ts`) has not been executed in this workspace (no shell);
+  typecheck/build and live selective restore checks remain to be verified.
+- Git branch deletion (runner safe delete, API action and Git panel menu/confirmation)
+  has not been executed in this workspace (no shell); typecheck/build and a live
+  merged/unmerged/current branch check remain to be verified.
+- Usage dialog period navigation (offset handling in the usage service and
+  dashboard/export routes, previous/next controls and period range display, and
+  `tests/unit/usage-period.test.ts`) has not been executed in this workspace (no shell);
+  typecheck/build and browser-level period switching remain to be verified.
 - Playwright E2E tests/configuration do not exist yet, although the root `test:e2e`
   script is present.
 - No screenshots yet.
-- Monaco is loaded from jsDelivr (`cdn.jsdelivr.net/npm/monaco-editor@0.58.0/min/vs`), so
-  the editor is not fully offline/self-hosted yet.
-- Manual checkpoints (tool and API) create a marker only; restoring a manual checkpoint
-  returns `CHECKPOINT_EMPTY` because no pre-operation snapshot exists. Automatic
-  checkpoints before AI file-mutating tools are real snapshots.
+- Manual checkpoints save a full snapshot of editable project files within the
+  5,000-entry / 32 MB limits. Restore preserves changes made through the file UI after
+  the snapshot (tracked in `user-edits.json`) and reports them as conflicts; shell,
+  terminal and Git changes are not tracked as user edits and are treated as drift.
 - Automatic checkpoints cover file-mutating tools only, not shell commands or git
   mutations. Terminal/copy/file edits made by the user are preserved on restore.
-- `/compact` is informational only; a real manual compact endpoint is not implemented.
 - `/redo` reports unavailable; `undo` restores the latest checkpoint.
-- No AI-generated commit messages and no push button (push intentionally stays manual).
+- Push and Pull are manual only. Push never force-pushes; Pull is fast-forward only and
+  refuses to run while the project has uncommitted local changes. Authentication uses
+  the repository's configured Git credentials or remote URL; authentication failures
+  are shown as-is in the Push/Pull error toasts. No GitHub/GitLab token UI or pull
+  request workflow exists yet.
 - Provider quota/limit data is only available for OpenKodo, DeepSeek and OpenRouter;
   other providers show "Unavailable for this provider".
-- Terminal WebSocket has no automatic client reconnect; chat SSE reconnects automatically.
+- Terminal sessions are kept for a 60-second grace period after a WebSocket disconnect
+  and are replayed on reconnect; if the runner process itself restarts, PTY sessions
+  end. Terminal WebSocket auto-reconnect has not been executed in this workspace (no
+  shell); typecheck/build and a live reconnect against bubblewrap remain to be verified.
 - Preview panel is an inline file preview; the Web preview panel opens an arbitrary URL
   in an iframe. Dev-server ports are not published automatically by `compose.yaml`.
-- Project-level permissions UI does not exist; `.rumecode/permissions.json` can only
-  tighten effective permissions and is read from disk.
-- No GitHub repository has been created or pushed from this workspace; workflows run
-  after the code is pushed to GitHub.
+- Project permissions can only tighten the global policy. The project permissions API
+  and editor have not been executed in this workspace (no shell); typecheck/build and a
+  live save round-trip remain to be verified.
+- No workflow run results from GitHub Actions have been observed in this workspace.
 - The bubblewrap sandbox requires Linux user namespaces; Compose grants
   `seccomp:unconfined` to the runner so `bwrap` can create namespaces inside Docker.
   If the host blocks unprivileged user namespaces, commands fail with
@@ -215,8 +413,7 @@ project is built and tested.
    (`node scripts/build-portable.mjs`) on Linux, macOS and Windows, including the
    first-run install and the `--update` flow against two real releases.
 7. Add Playwright E2E coverage for setup/login, project creation, file editing and chat.
-8. Address the limitations above (real manual compact/redo, manual checkpoint snapshots,
-   reconnectable terminals, project permission UI, self-hosted Monaco, push UI).
+8. Address the limitations above (redo stack).
 9. Publish docs/screenshots and cut the `v0.1.0-alpha` release (tag `v0.1.0-alpha`) so
    the Release workflow publishes the first portable archives and the in-app update
    check can find a release.

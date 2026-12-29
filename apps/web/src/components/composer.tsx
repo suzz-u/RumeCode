@@ -365,12 +365,12 @@ export function Composer({
   };
 
   const send = async () => {
-    if (sending || isRunning || blocked) return;
     const trimmed = value.trim();
-    if (/^\/\S+$/.test(trimmed)) {
+    if (!sending && /^\/\S+$/.test(trimmed)) {
       executeSlash(trimmed);
       return;
     }
+    if (sending || isRunning || blocked) return;
     if (!modelReady) {
       onPickModel();
       return;

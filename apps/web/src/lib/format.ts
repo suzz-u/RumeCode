@@ -22,6 +22,36 @@ export function formatCost(value: number, locale: string): string {
   }).format(amount);
 }
 
+export function formatDate(
+  timestamp: number,
+  locale: string,
+  timeZone: string,
+  dateFormat: 'auto' | 'iso' | 'locale',
+): string {
+  const date = new Date(timestamp);
+  try {
+    if (dateFormat === 'iso') {
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).formatToParts(date);
+      const value = (type: string): string =>
+        parts.find((part) => part.type === type)?.value ?? '';
+      return `${value('year')}-${value('month')}-${value('day')}`;
+    }
+    return new Intl.DateTimeFormat(locale === 'ja' ? 'ja-JP' : 'en-US', {
+      timeZone,
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    }).format(date);
+  } catch {
+    return date.toLocaleDateString();
+  }
+}
+
 export function formatDuration(ms: number | null | undefined): string {
   if (ms === null || ms === undefined || !Number.isFinite(ms) || ms < 0) return '—';
   if (ms < 1000) return `${Math.round(ms)} ms`;

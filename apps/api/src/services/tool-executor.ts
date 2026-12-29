@@ -117,6 +117,8 @@ function mapTask(row: typeof tasksTable.$inferSelect): TaskDto {
 }
 
 function mapCheckpoint(row: typeof checkpointsTable.$inferSelect): CheckpointDto {
+  const rawKind = row.kind;
+  const kind = rawKind === 'snapshot' || rawKind === 'changes' ? rawKind : null;
   return {
     id: row.id,
     projectId: row.projectId,
@@ -125,6 +127,9 @@ function mapCheckpoint(row: typeof checkpointsTable.$inferSelect): CheckpointDto
     label: row.label,
     createdAt: row.createdAt,
     restoredAt: row.restoredAt,
+    kind,
+    fileCount: row.fileCount,
+    totalBytes: row.totalBytes,
   };
 }
 
@@ -584,8 +589,8 @@ export class ToolExecutor {
         const args = parseArgs(toolArgSchemas.create_checkpoint, rawArgs);
         const id = createId('checkpoint');
         const label = args.label?.trim() || 'Manual checkpoint';
-        const now = Date.now();
-        await this.runner.createCheckpointMarker(project, id);
+        const snapshot = await this.runner.createCheckpointSnapshot(project, id);
+        const now = snapshot.createdAt;
         this.db
           .insert(checkpointsTable)
           .values({
@@ -596,11 +601,16 @@ export class ToolExecutor {
             label,
             createdAt: now,
             restoredAt: null,
+            kind: 'snapshot',
+            fileCount: snapshot.fileCount,
+            totalBytes: snapshot.totalBytes,
           })
           .run();
         const row = this.db.select().from(checkpointsTable).where(eq(checkpointsTable.id, id)).get()!;
         this.events.publish(chatId, { type: 'checkpoint.created', checkpoint: mapCheckpoint(row) });
-        return success(`Created checkpoint ${id} (${label}).`);
+        return success(
+          `Created checkpoint ${id} (${label}, ${snapshot.fileCount} file(s), ${formatBytes(snapshot.totalBytes)}).`,
+        );
       }
       case 'restore_checkpoint': {
         const project = this.requireProject(projectId);

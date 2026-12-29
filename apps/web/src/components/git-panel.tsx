@@ -6,12 +6,17 @@ import {
   Check,
   ChevronDown,
   CircleDot,
+  Download,
   GitBranch,
   GitCommit,
+  Loader2,
   Minus,
   Plus,
   RefreshCw,
   RotateCcw,
+  Sparkles,
+  Trash2,
+  Upload,
 } from 'lucide-react';
 import {
   Badge,
@@ -25,12 +30,15 @@ import {
   Textarea,
   Tooltip,
 } from '@rumecode/ui';
+import type { MessageKey } from '@rumecode/i18n';
 import type { GitBranchDto, GitChangeDto } from '@rumecode/shared';
 import { useAppSettings } from '@/context/app-settings';
-import { api } from '@/lib/api';
+import { api, ApiClientError } from '@/lib/api';
+import { errorTranslationKey } from '@/lib/error-keys';
 import { formatDateTime } from '@/lib/format';
 import { useUiStore } from '@/store/ui';
 import { useToast } from './toast';
+import { ConfirmDialog } from './confirm-dialog';
 import { TextPromptDialog } from './text-prompt-dialog';
 
 export function GitPanel() {
@@ -40,7 +48,13 @@ export function GitPanel() {
   const projectId = useUiStore((state) => state.activeProjectId);
   const [message, setMessage] = React.useState('');
   const [busy, setBusy] = React.useState(false);
+  const [generatingMessage, setGeneratingMessage] = React.useState(false);
+  const [pushing, setPushing] = React.useState(false);
+  const [pushOpen, setPushOpen] = React.useState(false);
+  const [pulling, setPulling] = React.useState(false);
+  const [pullOpen, setPullOpen] = React.useState(false);
   const [createBranchOpen, setCreateBranchOpen] = React.useState(false);
+  const [deleteBranchTarget, setDeleteBranchTarget] = React.useState<string | null>(null);
 
   const statusQuery = useQuery({
     queryKey: ['git', projectId, 'status'],
@@ -90,10 +104,179 @@ export function GitPanel() {
     }
   };
 
+  const generateMessage = async () => {
+    if (!projectId) return;
+    setGeneratingMessage(true);
+    try {
+      const result = await api.generateCommitMessage(projectId);
+      setMessage(result.message);
+    } catch (error) {
+      let description = error instanceof Error ? error.message : undefined;
+      if (error instanceof ApiClientError) {
+        const key = errorTranslationKey(error.code) as MessageKey;
+        if (key !== 'errors.generic') description = t(key);
+        if (error.details) {
+          description = description ? `${description} ${error.details}` : error.details;
+        }
+      }
+      toast({
+        title: t('git.generateMessageFailed'),
+        description,
+        variant: 'error',
+      });
+    } finally {
+      setGeneratingMessage(false);
+    }
+  };
+
   const changes = statusQuery.data?.changes ?? [];
   const staged = changes.filter((change) => change.staged);
   const unstaged = changes.filter((change) => change.unstaged || change.untracked);
   const currentBranch = statusQuery.data?.branch ?? null;
+  const branches = branchesQuery.data?.branches ?? [];
+  const deletableBranches = branches.filter((branch) => !branch.current);
+  const unpushed = statusQuery.data?.unpushed ?? 0;
+  const behind = statusQuery.data?.behind ?? 0;
+  const canPush = Boolean(
+    statusQuery.data?.isRepo &&
+      statusQuery.data?.branch &&
+      !statusQuery.data?.detached &&
+      !statusQuery.data?.initial &&
+      unpushed > 0,
+  );
+  const canPull = Boolean(
+    statusQuery.data?.isRepo &&
+      statusQuery.data?.branch &&
+      !statusQuery.data?.detached &&
+      !statusQuery.data?.initial &&
+      statusQuery.data?.upstream &&
+      behind > 0,
+  );
+  const pushUpstream =
+    statusQuery.data?.upstream ??
+    (currentBranch ? `origin/${currentBranch}` : 'origin');
+  const pullUpstream =
+    statusQuery.data?.upstream ??
+    (currentBranch ? `origin/${currentBranch}` : 'origin');
+
+  const refreshAfterPull = () => {
+    if (!projectId) return;
+    invalidate();
+    void queryClient.invalidateQueries({ queryKey: ['tree', projectId] });
+    void queryClient.invalidateQueries({ queryKey: ['file', projectId] });
+  };
+
+  const pullBranch = async () => {
+    if (!projectId) return;
+    setPulling(true);
+    try {
+      const result = await api.gitPull(projectId);
+      refreshAfterPull();
+      toast({
+        title: t('git.pullSuccess'),
+        description: t('git.pulledCount', {
+          branch: result.branch,
+          count: result.pulled,
+        }),
+        variant: 'success',
+      });
+    } catch (error) {
+      refreshAfterPull();
+      let description = error instanceof Error ? error.message : undefined;
+      if (error instanceof ApiClientError) {
+        const key = errorTranslationKey(error.code) as MessageKey;
+        if (key !== 'errors.gitFailed' && key !== 'errors.generic') {
+          description = t(key);
+        } else if (error.message) {
+          description = error.message;
+        }
+        if (error.details) {
+          description = description ? `${description} ${error.details}` : error.details;
+        }
+      }
+      toast({
+        title: t('git.pullFailed'),
+        description,
+        variant: 'error',
+      });
+    } finally {
+      setPulling(false);
+    }
+  };
+
+  const pushBranch = async () => {
+    if (!projectId) return;
+    setPushing(true);
+    try {
+      const result = await api.gitPush(projectId);
+      invalidate();
+      toast({
+        title: t('git.pushSuccess'),
+        description: t('git.pushedCount', {
+          branch: result.branch,
+          count: result.pushed,
+        }),
+        variant: 'success',
+      });
+    } catch (error) {
+      invalidate();
+      let description = error instanceof Error ? error.message : undefined;
+      if (error instanceof ApiClientError) {
+        const key = errorTranslationKey(error.code) as MessageKey;
+        if (key !== 'errors.gitFailed' && key !== 'errors.generic') {
+          description = t(key);
+        } else if (error.message) {
+          description = error.message;
+        }
+        if (error.details) {
+          description = description ? `${description} ${error.details}` : error.details;
+        }
+      }
+      toast({
+        title: t('git.pushFailed'),
+        description,
+        variant: 'error',
+      });
+    } finally {
+      setPushing(false);
+    }
+  };
+
+  const deleteBranch = async (branchName: string) => {
+    if (!projectId) return;
+    const refreshBranches = () => {
+      invalidate();
+      void queryClient.invalidateQueries({ queryKey: ['git', projectId, 'branches'] });
+    };
+    try {
+      await api.gitBranch(projectId, { action: 'delete', name: branchName });
+      refreshBranches();
+      toast({
+        title: t('git.branchDeleted'),
+        description: branchName,
+        variant: 'success',
+      });
+    } catch (error) {
+      refreshBranches();
+      let description = error instanceof Error ? error.message : undefined;
+      if (error instanceof ApiClientError) {
+        const key = errorTranslationKey(error.code) as MessageKey;
+        if (key !== 'errors.gitFailed' && key !== 'errors.generic') {
+          description = t(key);
+        } else if (error.message) {
+          description = error.message;
+        }
+        if (error.details) {
+          description = description ? `${description} ${error.details}` : error.details;
+        }
+      }
+      toast({
+        title: t('git.deleteBranchFailed'),
+        description,
+        variant: 'error',
+      });
+    }
+  };
 
   const stage = (change: GitChangeDto) =>
     runAction(() => api.gitAdd(projectId, [change.path]).then(() => undefined));
@@ -111,17 +294,49 @@ export function GitPanel() {
               : t('git.noRepo')}
           </p>
         </div>
-        <Tooltip content={t('git.refresh')}>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="size-6"
-            onClick={invalidate}
-            aria-label={t('git.refresh')}
-          >
-            <RefreshCw />
-          </Button>
-        </Tooltip>
+        <div className="flex shrink-0 items-center gap-1">
+          {statusQuery.data?.isRepo ? (
+            <>
+              <Tooltip content={t('git.pull')}>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-6 px-2 text-[10px]"
+                  disabled={!canPull || busy || pushing || pulling}
+                  onClick={() => setPullOpen(true)}
+                  aria-label={t('git.pull')}
+                >
+                  {pulling ? <Loader2 className="animate-spin" /> : <Download />}
+                  {t('git.pull')}
+                </Button>
+              </Tooltip>
+              <Tooltip content={t('git.push')}>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-6 px-2 text-[10px]"
+                  disabled={!canPush || busy || pushing || pulling}
+                  onClick={() => setPushOpen(true)}
+                  aria-label={t('git.push')}
+                >
+                  {pushing ? <Loader2 className="animate-spin" /> : <Upload />}
+                  {t('git.push')}
+                </Button>
+              </Tooltip>
+            </>
+          ) : null}
+          <Tooltip content={t('git.refresh')}>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="size-6"
+              onClick={invalidate}
+              aria-label={t('git.refresh')}
+            >
+              <RefreshCw />
+            </Button>
+          </Tooltip>
+        </div>
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-2.5">
@@ -163,7 +378,7 @@ export function GitPanel() {
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start" className="max-h-72 overflow-y-auto">
                   <DropdownMenuLabel>{t('git.branch')}</DropdownMenuLabel>
-                  {(branchesQuery.data?.branches ?? []).map((branch: GitBranchDto) => (
+                  {branches.map((branch: GitBranchDto) => (
                     <DropdownMenuItem
                       key={branch.name}
                       onSelect={() => {
@@ -177,6 +392,22 @@ export function GitPanel() {
                       <span className="min-w-0 flex-1 truncate">{branch.name}</span>
                     </DropdownMenuItem>
                   ))}
+                  {deletableBranches.length > 0 ? (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuLabel>{t('git.deleteBranch')}</DropdownMenuLabel>
+                      {deletableBranches.map((branch: GitBranchDto) => (
+                        <DropdownMenuItem
+                          key={`delete-${branch.name}`}
+                          className="text-destructive"
+                          onSelect={() => setDeleteBranchTarget(branch.name)}
+                        >
+                          <Trash2 />
+                          <span className="min-w-0 flex-1 truncate">{branch.name}</span>
+                        </DropdownMenuItem>
+                      ))}
+                    </>
+                  ) : null}
                   <DropdownMenuSeparator />
                   <DropdownMenuItem onSelect={() => setCreateBranchOpen(true)}>
                     <Plus />
@@ -273,17 +504,36 @@ export function GitPanel() {
             </div>
 
             <div className="space-y-1.5 rounded-md border border-border bg-background p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="git-commit-message"
+                  className="text-[10px] font-medium uppercase tracking-wide text-muted"
+                >
+                  {t('git.commitMessage')}
+                </label>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-6 px-2 text-[10px]"
+                  disabled={busy || generatingMessage}
+                  onClick={() => void generateMessage()}
+                >
+                  <Sparkles className="size-3" />
+                  {generatingMessage ? t('git.generatingMessage') : t('git.generateMessage')}
+                </Button>
+              </div>
               <Textarea
+                id="git-commit-message"
                 value={message}
                 onChange={(event) => setMessage(event.target.value)}
                 placeholder={t('git.commitPlaceholder')}
                 className="min-h-16 text-xs"
-                disabled={busy}
+                disabled={busy || generatingMessage}
               />
               <Button
                 className="h-7 w-full"
                 size="sm"
-                disabled={busy || !message.trim() || staged.length === 0}
+                disabled={busy || generatingMessage || !message.trim() || staged.length === 0}
                 onClick={() =>
                   void runAction(async () => {
                     await api.gitCommit(projectId, message.trim());
@@ -334,6 +584,63 @@ export function GitPanel() {
         ) : null}
       </div>
 
+      <ConfirmDialog
+        open={pullOpen}
+        onOpenChange={setPullOpen}
+        title={t('git.pullConfirmTitle')}
+        description={t('git.pullConfirm', {
+          branch: currentBranch ?? '',
+          count: behind,
+          upstream: pullUpstream,
+        })}
+        confirmLabel={t('git.pull')}
+        cancelLabel={t('common.cancel')}
+        onConfirm={async () => {
+          await pullBranch();
+        }}
+      />
+      <ConfirmDialog
+        open={pushOpen}
+        onOpenChange={setPushOpen}
+        title={t('git.pushConfirmTitle')}
+        description={
+          <span className="block space-y-1.5">
+            <span className="block">
+              {t('git.pushConfirm', {
+                branch: currentBranch ?? '',
+                count: unpushed,
+                upstream: pushUpstream,
+              })}
+            </span>
+            {statusQuery.data && !statusQuery.data.upstream ? (
+              <span className="block text-[11px] text-muted">
+                {t('git.pushUpstreamNote', { branch: currentBranch ?? '' })}
+              </span>
+            ) : null}
+          </span>
+        }
+        confirmLabel={t('git.push')}
+        cancelLabel={t('common.cancel')}
+        onConfirm={async () => {
+          await pushBranch();
+        }}
+      />
+      <ConfirmDialog
+        open={deleteBranchTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeleteBranchTarget(null);
+        }}
+        title={t('git.deleteBranchConfirmTitle')}
+        description={t('git.deleteBranchConfirm', {
+          branch: deleteBranchTarget ?? '',
+        })}
+        confirmLabel={t('git.deleteBranch')}
+        cancelLabel={t('common.cancel')}
+        destructive
+        onConfirm={async () => {
+          if (deleteBranchTarget) await deleteBranch(deleteBranchTarget);
+        }}
+      />
       <TextPromptDialog
         open={createBranchOpen}
         onOpenChange={setCreateBranchOpen}

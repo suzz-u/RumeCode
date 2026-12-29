@@ -43,7 +43,11 @@ confidential until a fix or advisory is published.
 - Session cookies are `HttpOnly`, `SameSite=Lax`, scoped to `/`, and use the `Secure`
   flag when `RUMECODE_COOKIE_SECURE=true`. Only a SHA-256 hash of the session token is
   stored in SQLite.
-- Changing the password (future versions) should invalidate existing sessions.
+- Changing the password requires the current password (verified with Argon2id) and is
+  rate limited; it keeps the current session and invalidates all other sessions. Other
+  sessions can be listed and signed out individually, or all at once, from Settings
+  without changing the password. Session listings never return tokens or hashes, and
+  password values and hashes are never returned by the API or written to logs.
 - Login attempts and setup are rate limited; failed logins use a generic error message.
 - State-changing API requests from a browser must come from the configured first-party
   origin (`RUMECODE_WEB_ORIGIN`); cross-origin requests are rejected. Only enable
@@ -104,8 +108,8 @@ confidential until a fix or advisory is published.
   `secrets.yaml|yml|json`.
 - ZIP import checks for Zip Slip, symlink entries, entry count and uncompressed size
   limits.
-- Checkpoint restore skips files the user modified after the snapshot and reports
-  conflicts.
+- Checkpoint restore skips files the user modified after the snapshot (manual snapshots
+  track file UI operations in the runner state directory) and reports conflicts.
 
 ## Operator guidance
 

@@ -220,4 +220,16 @@ CREATE INDEX IF NOT EXISTS checkpoints_project_created_idx ON checkpoints (proje
 CREATE INDEX IF NOT EXISTS checkpoints_chat_created_idx ON checkpoints (chat_id, created_at);
 `.trim(),
   },
+  {
+    id: '0002_checkpoint_snapshots',
+    sql: `
+ALTER TABLE checkpoints ADD COLUMN kind TEXT;
+ALTER TABLE checkpoints ADD COLUMN file_count INTEGER;
+ALTER TABLE checkpoints ADD COLUMN total_bytes INTEGER;
+`.trim(),
+  },
+  {
+    id: '0003_chat_cost_limit',
+    sql: 'ALTER TABLE chats ADD COLUMN max_cost_usd REAL;',
+  },
 ];

@@ -3,6 +3,7 @@
 node_modules
 **/node_modules
 **/.next
+apps/web/public/monaco
 **/dist
 **/coverage
 **/test-results

@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest';
 import type { PermissionMap } from '@rumecode/shared';
 import {
   evaluateToolPermission,
+  isStricterOrEqual,
   mergePolicies,
   moreRestrictive,
   parseProjectPermissionsFile,
   parseStoredPermissions,
   restrictPolicy,
+  serializeProjectPermissionsFile,
 } from './index';
 
 const basePolicy: PermissionMap = {
@@ -43,6 +45,37 @@ describe('permission policy merging', () => {
     expect(restricted['fs.write']).toBe('approval');
     expect(restricted['fs.delete']).toBe('deny');
     expect(restricted['task.write']).toBe('allow');
+  });
+
+  it('detects permissions that are not stricter than a base decision', () => {
+    expect(isStricterOrEqual('allow', 'allow')).toBe(true);
+    expect(isStricterOrEqual('approval', 'allow')).toBe(true);
+    expect(isStricterOrEqual('allow', 'approval')).toBe(false);
+    expect(isStricterOrEqual('deny', 'approval')).toBe(true);
+    expect(isStricterOrEqual('approval', 'deny')).toBe(false);
+  });
+
+  it('serializes project overrides into the permissions file format', () => {
+    const overrides: Partial<PermissionMap> = {
+      'fs.read': 'allow',
+      'fs.write': 'deny',
+      'command.execute': 'approval',
+      'git.write': 'deny',
+      'task.write': 'approval',
+      network: 'deny',
+      'checkpoint.restore': 'approval',
+    };
+    const file = serializeProjectPermissionsFile(overrides);
+    expect(file).toEqual({
+      fs: { read: 'allow', write: 'deny' },
+      command: { execute: 'approval' },
+      git: { write: 'deny' },
+      task: { write: 'approval' },
+      network: 'deny',
+      checkpoint: { restore: 'approval' },
+    });
+    expect(parseProjectPermissionsFile(file)).toEqual(overrides);
+    expect(serializeProjectPermissionsFile({})).toEqual({});
   });
 
   it('parses project permission files and ignores invalid shapes', () => {

@@ -52,6 +52,7 @@ export interface ChatSendInput {
   attachments: ChatAttachment[];
   mode?: AgentMode;
   modelId?: string | null;
+  maxCostUsd?: number | null;
   selectionContext?: { path: string; text: string };
 }
 
@@ -79,10 +80,12 @@ function mapChatSummary(row: ChatRow, extra?: Partial<ChatSummaryDto>): ChatSumm
     title: row.title,
     mode: row.mode as AgentMode,
     modelId: row.modelId,
+    maxCostUsd: row.maxCostUsd,
     pinned: row.pinned,
     parentId: row.parentId,
     status: row.status as ChatSummaryDto['status'],
     summary: row.summary,
+    summaryThroughMessageId: row.summaryThroughMessageId,
     errorCode: row.errorCode,
     errorMessage: row.errorMessage,
     createdAt: row.createdAt,
@@ -92,6 +95,8 @@ function mapChatSummary(row: ChatRow, extra?: Partial<ChatSummaryDto>): ChatSumm
 }
 
 function mapCheckpoint(row: typeof checkpointsTable.$inferSelect): CheckpointDto {
+  const rawKind = row.kind;
+  const kind = rawKind === 'snapshot' || rawKind === 'changes' ? rawKind : null;
   return {
     id: row.id,
     projectId: row.projectId,
@@ -100,6 +105,9 @@ function mapCheckpoint(row: typeof checkpointsTable.$inferSelect): CheckpointDto
     label: row.label,
     createdAt: row.createdAt,
     restoredAt: row.restoredAt,
+    kind,
+    fileCount: row.fileCount,
+    totalBytes: row.totalBytes,
   };
 }
 
@@ -234,11 +242,13 @@ export class ChatService {
     title?: string;
     mode?: AgentMode;
     modelId?: string | null;
+    maxCostUsd?: number | null;
     pinned?: boolean;
   }): ChatSummaryDto {
     const project = this.resolveProject(input.projectId ?? null);
     const settings = getSettings(this.db);
     const mode = input.mode ?? (project ? (project.defaultMode as AgentMode) : settings.defaultMode);
+    this.validateMaxCostUsd(input.maxCostUsd);
     const modelId = this.resolveModelIdForUpdate(input.modelId);
     const now = Date.now();
     const id = createId('chat');
@@ -250,6 +260,7 @@ export class ChatService {
         title: input.title?.trim() ?? '',
         mode,
         modelId: modelId ?? null,
+        maxCostUsd: input.maxCostUsd ?? null,
         pinned: input.pinned ?? false,
         parentId: null,
         summary: null,
@@ -264,21 +275,35 @@ export class ChatService {
     return mapChatSummary(this.getRow(id), { messageCount: 0, lastMessagePreview: null });
   }
 
+  private validateMaxCostUsd(value: number | null | undefined): void {
+    if (value === undefined || value === null) return;
+    if (!Number.isFinite(value) || value < 0 || value > 1_000_000) {
+      throw new ApiError(
+        400,
+        'INVALID_COST_LIMIT',
+        'The chat cost limit must be between 0 and 1,000,000 USD.',
+      );
+    }
+  }
+
   update(
     id: string,
     input: {
       title?: string;
       mode?: AgentMode;
       modelId?: string | null;
+      maxCostUsd?: number | null;
       pinned?: boolean;
       projectId?: string | null;
     },
   ): ChatSummaryDto {
     this.getRow(id);
+    this.validateMaxCostUsd(input.maxCostUsd);
     const patch: Partial<typeof chatsTable.$inferInsert> = { updatedAt: Date.now() };
     if (input.title !== undefined) patch.title = input.title.trim();
     if (input.mode !== undefined) patch.mode = input.mode;
     if (input.modelId !== undefined) patch.modelId = this.resolveModelIdForUpdate(input.modelId) ?? null;
+    if (input.maxCostUsd !== undefined) patch.maxCostUsd = input.maxCostUsd;
     if (input.pinned !== undefined) patch.pinned = input.pinned;
     if (input.projectId !== undefined) {
       const project = this.resolveProject(input.projectId);
@@ -414,6 +439,7 @@ export class ChatService {
           title: title.slice(0, 200),
           mode: original.mode,
           modelId: original.modelId,
+          maxCostUsd: original.maxCostUsd,
           pinned: false,
           parentId: options.branch ? original.id : original.parentId,
           summary: null,
@@ -577,6 +603,7 @@ export class ChatService {
     const project = chat.projectId ? this.projects.get(chat.projectId) : null;
     const settings = getSettings(this.db);
     const nextMode = input.mode ?? (chat.mode as AgentMode);
+    this.validateMaxCostUsd(input.maxCostUsd);
     const explicitModelId =
       input.modelId !== undefined ? this.resolveModelIdForUpdate(input.modelId) : chat.modelId;
     const resolved = this.models.resolveForChat(
@@ -617,6 +644,7 @@ export class ChatService {
           title,
           mode: nextMode,
           modelId: explicitModelId ?? null,
+          ...(input.maxCostUsd !== undefined ? { maxCostUsd: input.maxCostUsd } : {}),
           summaryThroughMessageId: chat.summaryThroughMessageId,
           status: 'queued',
           errorCode: null,

@@ -7,8 +7,10 @@ limitations are in [SECURITY.md](../../SECURITY.md).
 
 - **Password and sessions** — Argon2id password hashing; HTTP-only, SameSite=Lax
   session cookies (hash of the token is stored); secure cookies when
-  `RUMECODE_COOKIE_SECURE=true`; rate limiting on login and setup; same-origin
-  checks for state-changing requests.
+  `RUMECODE_COOKIE_SECURE=true`; rate limiting on login, setup and password changes;
+  changing the password invalidates other sessions while keeping the current one, and
+  active sessions can be listed and revoked individually in Settings;
+  same-origin checks for state-changing requests.
 - **API keys** — encrypted at rest with AES-256-GCM using a master key stored
   outside the database. The browser only sees the last four characters; exports do
   not include keys; provider errors are redacted.
@@ -29,7 +31,8 @@ limitations are in [SECURITY.md](../../SECURITY.md).
 - **Archives** — ZIP imports validate entries against Zip Slip and symlink escapes
   and enforce entry-count and size limits.
 - **Checkpoints** — restoring a checkpoint skips files you changed after the
-  snapshot and reports the conflicts.
+  snapshot and reports the conflicts. Manual snapshots record changes made through file
+  UI operations in the runner's state directory.
 
 ## Deployment checklist
 

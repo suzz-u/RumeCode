@@ -1,7 +1,7 @@
 'use client';
 
 import * as React from 'react';
-import Editor, { loader } from '@monaco-editor/react';
+import Editor from '@monaco-editor/react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
@@ -18,16 +18,11 @@ import {
 import { useAppSettings } from '@/context/app-settings';
 import { api } from '@/lib/api';
 import { languageFromPath, languageLabel } from '@/lib/language';
+import { loadMonaco } from '@/lib/monaco-loader';
 import { useEditorStore } from '@/store/editor';
 import { useUiStore } from '@/store/ui';
 import { useToast } from './toast';
 import { ConfirmDialog } from './confirm-dialog';
-
-loader.config({
-  paths: {
-    vs: 'https://cdn.jsdelivr.net/npm/monaco-editor@0.58.0/min/vs',
-  },
-});
 
 function defineMonacoThemes(monaco: {
   editor: {
@@ -84,6 +79,11 @@ function defineMonacoThemes(monaco: {
   });
 }
 
+type MonacoLoadState =
+  | { status: 'loading' }
+  | { status: 'ready' }
+  | { status: 'error'; message: string | null };
+
 function FileEditor({
   projectId,
   path,
@@ -106,6 +106,29 @@ function FileEditor({
   const saveRef = React.useRef<(manual?: boolean) => Promise<void>>(async () => undefined);
   const selectionTimer = React.useRef<number | null>(null);
   const [cursor, setCursor] = React.useState({ line: 1, column: 1 });
+  const [monacoState, setMonacoState] = React.useState<MonacoLoadState>({
+    status: 'loading',
+  });
+  const [monacoRetryKey, setMonacoRetryKey] = React.useState(0);
+
+  React.useEffect(() => {
+    let cancelled = false;
+    setMonacoState({ status: 'loading' });
+    void loadMonaco()
+      .then(() => {
+        if (!cancelled) setMonacoState({ status: 'ready' });
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setMonacoState({
+          status: 'error',
+          message: error instanceof Error ? error.message : null,
+        });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [monacoRetryKey]);
 
   const fileQuery = useQuery({
     queryKey: ['file', projectId, path],
@@ -245,60 +268,84 @@ function FileEditor({
         </div>
       </div>
       <div className="min-h-0 flex-1">
-        <Editor
-          height="100%"
-          path={`${projectId}/${path}`}
-          language={language}
-          value={draft.value}
-          theme={isDark ? 'rumecode-dark' : 'rumecode-light'}
-          beforeMount={defineMonacoThemes}
-          onMount={(editor, monaco) => {
-            editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
-              void saveRef.current(true);
-            });
-            editor.onDidChangeCursorPosition((event) => {
-              setCursor({
-                line: event.position.lineNumber,
-                column: event.position.column,
+        {monacoState.status === 'loading' ? (
+          <div className="flex h-full flex-col items-center justify-center gap-2 p-5 text-center">
+            <Loader2 className="size-4 animate-spin text-muted" />
+            <p className="text-xs text-muted">{t('editor.loading')}</p>
+          </div>
+        ) : monacoState.status === 'error' ? (
+          <div className="flex h-full flex-col items-center justify-center p-5 text-center">
+            <AlertTriangle className="mb-2 size-5 text-warning" />
+            <p className="text-sm font-medium text-foreground">{t('editor.loadFailed')}</p>
+            {monacoState.message ? (
+              <p className="mt-1 break-words text-xs text-muted">{monacoState.message}</p>
+            ) : null}
+            <Button
+              variant="outline"
+              size="sm"
+              className="mt-3"
+              onClick={() => setMonacoRetryKey((value) => value + 1)}
+            >
+              {t('editor.retry')}
+            </Button>
+          </div>
+        ) : (
+          <Editor
+            height="100%"
+            path={`${projectId}/${path}`}
+            language={language}
+            value={draft.value}
+            theme={isDark ? 'rumecode-dark' : 'rumecode-light'}
+            loading={<span className="text-xs text-muted">{t('editor.loading')}</span>}
+            beforeMount={defineMonacoThemes}
+            onMount={(editor, monaco) => {
+              editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
+                void saveRef.current(true);
               });
-            });
-            editor.onDidChangeCursorSelection(() => {
-              if (selectionTimer.current) window.clearTimeout(selectionTimer.current);
-              selectionTimer.current = window.setTimeout(() => {
-                const model = editor.getModel();
-                const selection = editor.getSelection();
-                if (model && selection && !selection.isEmpty()) {
-                  const text = model.getValueInRange(selection);
-                  setSelection(text.trim() ? { path, text: text.slice(0, 100_000) } : null);
-                } else {
-                  setSelection(null);
-                }
-              }, 180);
-            });
-          }}
-          onChange={(value) => setDraft(path, value ?? '')}
-          options={{
-            automaticLayout: true,
-            fontSize: settings.editorFontSize,
-            tabSize: settings.editorTabSize,
-            wordWrap: settings.editorWordWrap ? 'on' : 'off',
-            minimap: { enabled: settings.editorMinimap },
-            fontFamily: "'JetBrains Mono', monospace",
-            scrollBeyondLastLine: false,
-            smoothScrolling: settings.animations,
-            cursorBlinking: settings.animations ? 'smooth' : 'solid',
-            padding: { top: 8, bottom: 8 },
-            renderLineHighlight: 'line',
-            lineNumbersMinChars: 3,
-            glyphMargin: false,
-            folding: true,
-            bracketPairColorization: { enabled: true },
-            guides: { bracketPairs: true, indentation: true },
-            scrollbar: { verticalScrollbarSize: 10, horizontalScrollbarSize: 10 },
-            overviewRulerBorder: false,
-            fixedOverflowWidgets: true,
-          }}
-        />
+              editor.onDidChangeCursorPosition((event) => {
+                setCursor({
+                  line: event.position.lineNumber,
+                  column: event.position.column,
+                });
+              });
+              editor.onDidChangeCursorSelection(() => {
+                if (selectionTimer.current) window.clearTimeout(selectionTimer.current);
+                selectionTimer.current = window.setTimeout(() => {
+                  const model = editor.getModel();
+                  const selection = editor.getSelection();
+                  if (model && selection && !selection.isEmpty()) {
+                    const text = model.getValueInRange(selection);
+                    setSelection(text.trim() ? { path, text: text.slice(0, 100_000) } : null);
+                  } else {
+                    setSelection(null);
+                  }
+                }, 180);
+              });
+            }}
+            onChange={(value) => setDraft(path, value ?? '')}
+            options={{
+              automaticLayout: true,
+              fontSize: settings.editorFontSize,
+              tabSize: settings.editorTabSize,
+              wordWrap: settings.editorWordWrap ? 'on' : 'off',
+              minimap: { enabled: settings.editorMinimap },
+              fontFamily: "'JetBrains Mono', monospace",
+              scrollBeyondLastLine: false,
+              smoothScrolling: settings.animations,
+              cursorBlinking: settings.animations ? 'smooth' : 'solid',
+              padding: { top: 8, bottom: 8 },
+              renderLineHighlight: 'line',
+              lineNumbersMinChars: 3,
+              glyphMargin: false,
+              folding: true,
+              bracketPairColorization: { enabled: true },
+              guides: { bracketPairs: true, indentation: true },
+              scrollbar: { verticalScrollbarSize: 10, horizontalScrollbarSize: 10 },
+              overviewRulerBorder: false,
+              fixedOverflowWidgets: true,
+            }}
+          />
+        )}
       </div>
       <div className="flex h-6 shrink-0 items-center justify-between border-t border-border px-2.5 text-[10px] text-muted">
         <span>{t('editor.lineColumn', { line: cursor.line, column: cursor.column })}</span>

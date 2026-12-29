@@ -4,6 +4,7 @@ import * as React from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
 import {
+  Keyboard,
   Loader2,
   Menu,
   PanelLeftOpen,
@@ -29,9 +30,10 @@ import {
   type SettingsSection,
 } from './settings-dialog';
 import { UsageDialog } from './usage-dialog';
+import { ShortcutsDialog } from './shortcuts-dialog';
 import { useToast } from './toast';
 
-function CollapsedSidebarRail() {
+function CollapsedSidebarRail({ onOpenShortcuts }: { onOpenShortcuts: () => void }) {
   const { t } = useAppSettings();
   const setSidebarVisible = useUiStore((state) => state.setSidebarVisible);
   return (
@@ -50,6 +52,17 @@ function CollapsedSidebarRail() {
           <PanelLeftOpen />
         </Button>
       </Tooltip>
+      <Tooltip content={t('shortcuts.open')}>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="size-7"
+          onClick={onOpenShortcuts}
+          aria-label={t('shortcuts.open')}
+        >
+          <Keyboard />
+        </Button>
+      </Tooltip>
     </div>
   );
 }
@@ -57,9 +70,11 @@ function CollapsedSidebarRail() {
 function MobileTopBar({
   creatingChat,
   onNewChat,
+  onOpenShortcuts,
 }: {
   creatingChat: boolean;
   onNewChat: () => void;
+  onOpenShortcuts: () => void;
 }) {
   const { t, settings } = useAppSettings();
   const setMobileSidebarOpen = useUiStore((state) => state.setMobileSidebarOpen);
@@ -93,6 +108,16 @@ function MobileTopBar({
           </span>
         </span>
       </div>
+      <Tooltip content={t('shortcuts.open')}>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          onClick={onOpenShortcuts}
+          aria-label={t('shortcuts.open')}
+        >
+          <Keyboard />
+        </Button>
+      </Tooltip>
       <Tooltip content={t('sidebar.newChat')}>
         <Button
           variant="ghost"
@@ -150,6 +175,9 @@ export function AppShell({
   const sidebarSize = useUiStore((state) => state.sidebarSize);
   const rightSize = useUiStore((state) => state.rightSize);
   const bottomSize = useUiStore((state) => state.bottomSize);
+  const setSidebarVisible = useUiStore((state) => state.setSidebarVisible);
+  const setBottomVisible = useUiStore((state) => state.setBottomVisible);
+  const setSidebarView = useUiStore((state) => state.setSidebarView);
   const setSidebarSize = useUiStore((state) => state.setSidebarSize);
   const setRightSize = useUiStore((state) => state.setRightSize);
   const setBottomSize = useUiStore((state) => state.setBottomSize);
@@ -157,10 +185,12 @@ export function AppShell({
   const mobileRightOpen = useUiStore((state) => state.mobileRightOpen);
   const setMobileSidebarOpen = useUiStore((state) => state.setMobileSidebarOpen);
   const setMobileRightOpen = useUiStore((state) => state.setMobileRightOpen);
+  const focusSearch = useUiStore((state) => state.focusSearch);
 
   const [settingsOpen, setSettingsOpen] = React.useState(false);
   const [settingsSection, setSettingsSection] = React.useState<SettingsSection>('general');
   const [usageOpen, setUsageOpen] = React.useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = React.useState(false);
   const [creatingChat, setCreatingChat] = React.useState(false);
 
   const openSettings = React.useCallback((section?: string) => {
@@ -170,6 +200,7 @@ export function AppShell({
   }, []);
 
   const openUsage = React.useCallback(() => setUsageOpen(true), []);
+  const openShortcuts = React.useCallback(() => setShortcutsOpen(true), []);
   const closeMobileSidebar = React.useCallback(
     () => setMobileSidebarOpen(false),
     [setMobileSidebarOpen],
@@ -197,6 +228,80 @@ export function AppShell({
       setCreatingChat(false);
     }
   }, [activeProjectId, queryClient, setActiveChatId, setMobileRightOpen, setMobileSidebarOpen, t, toast]);
+
+  React.useEffect(() => {
+    const isEditableTarget = (target: EventTarget | null): boolean => {
+      if (!(target instanceof HTMLElement)) return false;
+      if (target.isContentEditable) return true;
+      return (
+        target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT'
+      );
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.repeat) return;
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      if (target?.closest('.xterm')) return;
+      if (settingsOpen || usageOpen || shortcutsOpen) return;
+      if (event.key === '?' && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        if (isEditableTarget(target)) return;
+        event.preventDefault();
+        setShortcutsOpen(true);
+        return;
+      }
+      if (!event.metaKey && !event.ctrlKey) return;
+      if (event.altKey) return;
+      const key = event.key.toLowerCase();
+      if (event.shiftKey && key === 'o') {
+        event.preventDefault();
+        if (!creatingChat) void newChat();
+        return;
+      }
+      if (event.shiftKey) return;
+      if (key === 'k') {
+        event.preventDefault();
+        setSidebarVisible(true);
+        if (isMobile) setMobileSidebarOpen(true);
+        setSidebarView('search');
+        focusSearch();
+        return;
+      }
+      if (key === ',' || event.code === 'Comma') {
+        event.preventDefault();
+        openSettings();
+        return;
+      }
+      if (key === 'b') {
+        event.preventDefault();
+        if (isMobile) setMobileSidebarOpen(!mobileSidebarOpen);
+        else setSidebarVisible(!sidebarVisible);
+        return;
+      }
+      if (key === 'j') {
+        event.preventDefault();
+        setBottomVisible(!bottomVisible);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    bottomVisible,
+    creatingChat,
+    focusSearch,
+    isMobile,
+    mobileSidebarOpen,
+    newChat,
+    openSettings,
+    setBottomVisible,
+    setMobileSidebarOpen,
+    setSidebarView,
+    setSidebarVisible,
+    settingsOpen,
+    shortcutsOpen,
+    sidebarVisible,
+    usageOpen,
+  ]);
 
   const handleSidebarLayout = React.useCallback(
     (sizes: number[]) => {
@@ -275,13 +380,18 @@ export function AppShell({
         onLogout={onLogout}
       />
       <UsageDialog open={usageOpen} onOpenChange={setUsageOpen} />
+      <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
     </>
   );
 
   if (isMobile) {
     return (
       <div className="flex h-dvh min-h-0 flex-col overflow-hidden bg-background text-foreground">
-        <MobileTopBar creatingChat={creatingChat} onNewChat={() => void newChat()} />
+        <MobileTopBar
+          creatingChat={creatingChat}
+          onNewChat={() => void newChat()}
+          onOpenShortcuts={openShortcuts}
+        />
         <div className="flex min-h-0 flex-1 flex-col">{chat}</div>
         <StatusBar isMobile />
 
@@ -299,6 +409,7 @@ export function AppShell({
                 onLogout={onLogout}
                 onOpenSettings={openSettings}
                 onOpenUsage={openUsage}
+                onOpenShortcuts={openShortcuts}
                 isMobile
                 onCloseMobile={closeMobileSidebar}
               />
@@ -351,6 +462,7 @@ export function AppShell({
                 onLogout={onLogout}
                 onOpenSettings={openSettings}
                 onOpenUsage={openUsage}
+                onOpenShortcuts={openShortcuts}
                 isMobile={false}
                 onCloseMobile={closeMobileSidebar}
               />
@@ -362,7 +474,7 @@ export function AppShell({
           </PanelGroup>
         ) : (
           <>
-            <CollapsedSidebarRail />
+            <CollapsedSidebarRail onOpenShortcuts={openShortcuts} />
             <div className="flex min-h-0 min-w-0 flex-1">{mainColumn}</div>
           </>
         )}

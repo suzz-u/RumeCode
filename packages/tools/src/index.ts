@@ -412,7 +412,8 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   },
   {
     name: 'create_checkpoint',
-    description: 'Create a restore point for the project before a larger change.',
+    description:
+      'Create a manual checkpoint that saves a snapshot of the project files before a larger change.',
     category: 'tasks',
     readOnly: false,
     parameters: objectSchema({
@@ -422,7 +423,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   {
     name: 'restore_checkpoint',
     description:
-      'Restore files recorded by an earlier AI checkpoint. Files changed by the user after the checkpoint are skipped and reported.',
+      'Restore files from an earlier checkpoint (an automatic AI edit checkpoint or a manual snapshot). Files changed by the user after the checkpoint are skipped and reported.',
     category: 'tasks',
     readOnly: false,
     parameters: objectSchema({ checkpoint_id: { type: 'string' } }, ['checkpoint_id']),

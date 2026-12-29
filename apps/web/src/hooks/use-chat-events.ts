@@ -11,6 +11,7 @@ import { useToast } from '@/components/toast';
 
 const EVENT_TYPES: AgentStreamEvent['type'][] = [
   'chat.status',
+  'chat.compacted',
   'message.created',
   'message.delta',
   'message.reasoning_delta',
@@ -86,10 +87,19 @@ export function useChatEvents(chatId: string | null): void {
               level: event.status === 'error' ? 'error' : 'info',
               text: `Chat status: ${event.status}`,
             });
-            if (event.status === 'idle') {
+            if (event.status === 'idle' || event.status === 'error') {
               void queryClient.invalidateQueries({ queryKey: ['chat', chatId] });
             }
             void queryClient.invalidateQueries({ queryKey: ['chats'] });
+          } else if (event.type === 'chat.compacted') {
+            appendLog({
+              chatId,
+              level: 'info',
+              text: `Conversation compacted (${event.compactedMessages} messages)`,
+            });
+            void queryClient.invalidateQueries({ queryKey: ['chat', chatId] });
+            void queryClient.invalidateQueries({ queryKey: ['chats'] });
+            void queryClient.invalidateQueries({ queryKey: ['usage'] });
           } else if (event.type === 'tool.updated') {
             appendLog({
               chatId,
@@ -104,6 +114,7 @@ export function useChatEvents(chatId: string | null): void {
             });
           } else if (event.type === 'run.usage') {
             setUsage(chatId, event.usage);
+            void queryClient.invalidateQueries({ queryKey: ['usage'] });
           } else if (event.type === 'run.error') {
             appendLog({ chatId, level: 'error', text: `${event.code}: ${event.message}` });
             toast({ title: t('chat.error'), description: event.message, variant: 'error' });

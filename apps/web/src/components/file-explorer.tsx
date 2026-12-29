@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Copy,
   Download,
+  EyeOff,
   File,
   FileCode2,
   FileImage,
@@ -41,6 +42,7 @@ import { useUiStore } from '@/store/ui';
 import { useToast } from './toast';
 import { TextPromptDialog } from './text-prompt-dialog';
 import { ConfirmDialog } from './confirm-dialog';
+import { IgnoreFilesDialog } from './ignore-files-dialog';
 
 function joinPath(directory: string, name: string): string {
   const clean = name.trim().replace(/^\/+|\/+$/g, '');
@@ -100,6 +102,7 @@ export function FileExplorer() {
   const [createFolderDialog, setCreateFolderDialog] = React.useState<string | null>(null);
   const [renameNode, setRenameNode] = React.useState<RunnerFileNode | null>(null);
   const [deleteNode, setDeleteNode] = React.useState<RunnerFileNode | null>(null);
+  const [ignoreFilesOpen, setIgnoreFilesOpen] = React.useState(false);
   const [uploading, setUploading] = React.useState(false);
   const uploadRef = React.useRef<HTMLInputElement | null>(null);
   const uploadTargetRef = React.useRef('');
@@ -109,6 +112,7 @@ export function FileExplorer() {
     setExpanded(new Set());
     setContextMenu(null);
     setSearchOpen(false);
+    setIgnoreFilesOpen(false);
   }, [projectId]);
 
   React.useEffect(() => {
@@ -300,6 +304,17 @@ export function FileExplorer() {
               aria-label={t('files.upload')}
             >
               <Upload />
+            </Button>
+          </Tooltip>
+          <Tooltip content={t('ignoreFiles.open')}>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="size-6"
+              onClick={() => setIgnoreFilesOpen(true)}
+              aria-label={t('ignoreFiles.open')}
+            >
+              <EyeOff />
             </Button>
           </Tooltip>
           <Tooltip content={t('files.refresh')}>
@@ -558,6 +573,11 @@ export function FileExplorer() {
         onConfirm={async () => {
           if (deleteNode) await removeNode(deleteNode);
         }}
+      />
+      <IgnoreFilesDialog
+        open={ignoreFilesOpen}
+        onOpenChange={setIgnoreFilesOpen}
+        projectId={projectId}
       />
       <span className="sr-only">{contextDirectory}</span>
       <span className="sr-only">{createDirectory}</span>

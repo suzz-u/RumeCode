@@ -4,6 +4,8 @@ import {
   LIMITS,
   LOCALES,
   PERMISSION_DECISIONS,
+  PROJECT_IGNORE_FILE_PATHS,
+  PROJECT_INSTRUCTION_FILE_PATHS,
   PROVIDER_ADAPTERS,
   PROVIDER_PRESET_IDS,
   THEMES,
@@ -139,6 +141,11 @@ export const loginSchema = z.object({
   password: z.string().min(1).max(300),
 });
 
+export const passwordChangeSchema = z.object({
+  currentPassword: z.string().min(1).max(300),
+  newPassword: z.string().min(10).max(200),
+});
+
 export const attachmentSchema = z
   .object({
     kind: z.enum(['image', 'text']),
@@ -168,6 +175,7 @@ export const chatCreateSchema = z.object({
   title: trimmedString(1, 200).optional(),
   mode: chatModeSchema.optional(),
   modelId: z.string().min(1).max(100).nullable().optional().default(null),
+  maxCostUsd: z.number().min(0).max(1_000_000).nullable().optional(),
   pinned: z.boolean().optional().default(false),
 });
 
@@ -175,6 +183,7 @@ export const chatUpdateSchema = z.object({
   title: trimmedString(1, 200).optional(),
   mode: chatModeSchema.optional(),
   modelId: z.string().min(1).max(100).nullable().optional(),
+  maxCostUsd: z.number().min(0).max(1_000_000).nullable().optional(),
   pinned: z.boolean().optional(),
   projectId: z.string().min(1).max(100).nullable().optional(),
 });
@@ -185,6 +194,7 @@ export const chatSendSchema = z
     attachments: z.array(attachmentSchema).max(LIMITS.maxAttachments).optional().default([]),
     mode: chatModeSchema.optional(),
     modelId: z.string().min(1).max(100).nullable().optional(),
+    maxCostUsd: z.number().min(0).max(1_000_000).nullable().optional(),
     selectionContext: z
       .object({
         path: trimmedString(1, 500),
@@ -279,6 +289,7 @@ export const settingsUpdateSchema = z.object({
   maxRuntimeMs: z.number().int().min(10_000).max(LIMITS.maxRuntimeMs).optional(),
   maxTokenBudget: z.number().int().min(1000).max(100_000_000).nullable().optional(),
   maxCostUsd: z.number().min(0).max(1_000_000).nullable().optional(),
+  monthlyCostBudgetUsd: z.number().min(0).max(1_000_000).nullable().optional(),
   maxConsecutiveErrors: z.number().int().min(1).max(LIMITS.maxConsecutiveErrors).optional(),
   loopDetectionThreshold: z.number().int().min(2).max(10).optional(),
   autoSummarize: z.boolean().optional(),
@@ -331,8 +342,37 @@ export const permissionsFileSchema = z.object({
     .optional(),
 });
 
+export const projectPermissionOverridesSchema = z.object({
+  'fs.read': z.enum(PERMISSION_DECISIONS).optional(),
+  'fs.write': z.enum(PERMISSION_DECISIONS).optional(),
+  'fs.delete': z.enum(PERMISSION_DECISIONS).optional(),
+  'command.execute': z.enum(PERMISSION_DECISIONS).optional(),
+  'git.write': z.enum(PERMISSION_DECISIONS).optional(),
+  'task.write': z.enum(PERMISSION_DECISIONS).optional(),
+  network: z.enum(PERMISSION_DECISIONS).optional(),
+  'checkpoint.restore': z.enum(PERMISSION_DECISIONS).optional(),
+});
+
+export const projectPermissionsUpdateSchema = z.object({
+  permissions: projectPermissionOverridesSchema,
+});
+
+export const projectIgnoreFileUpdateSchema = z.object({
+  path: z.enum(PROJECT_IGNORE_FILE_PATHS),
+  content: z.string().max(LIMITS.fileWriteBytes),
+});
+
+export const projectInstructionFileUpdateSchema = z.object({
+  path: z.enum(PROJECT_INSTRUCTION_FILE_PATHS),
+  content: z.string().max(LIMITS.fileWriteBytes),
+});
+
 export const checkpointRestoreSchema = z.object({
   checkpointId: z.string().min(1).max(100),
+});
+
+export const checkpointRestoreRequestSchema = z.object({
+  paths: z.array(z.string().min(1).max(1000)).max(5000).optional(),
 });
 
 export const taskStatusSchema = z.enum(['pending', 'in_progress', 'completed', 'blocked']);

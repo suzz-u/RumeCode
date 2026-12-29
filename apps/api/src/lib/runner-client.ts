@@ -72,6 +72,7 @@ export interface RunnerGitStatus {
   upstream: string | null;
   ahead: number;
   behind: number;
+  unpushed: number;
   changes: Array<{
     path: string;
     oldPath?: string;
@@ -114,6 +115,27 @@ export interface RunnerSearchContent {
 export interface RunnerCheckpointRestore {
   restoredFiles: number;
   conflicts: Array<{ path: string; reason: string }>;
+}
+
+export interface RunnerCheckpointPreview {
+  checkpointId: string;
+  kind: 'snapshot' | 'changes' | 'empty';
+  hasChanges: boolean;
+  filesToRestore: number;
+  files: Array<{
+    path: string;
+    change: 'added' | 'modified' | 'deleted';
+    conflict: boolean;
+    reason: string | null;
+  }>;
+  conflicts: Array<{ path: string; reason: string }>;
+}
+
+export interface RunnerCheckpointSnapshot {
+  id: string;
+  createdAt: number;
+  fileCount: number;
+  totalBytes: number;
 }
 
 export interface RunnerInspectDependencies {
@@ -536,34 +558,75 @@ export class RunnerClient {
     return this.postJson(`/projects/${encodeURIComponent(projectId)}/git/commit`, { message });
   }
 
+  gitPush(
+    projectId: string,
+  ): Promise<{ branch: string; pushed: number; upstream: string }> {
+    return this.postJson(
+      `/projects/${encodeURIComponent(projectId)}/git/push`,
+      {},
+      { timeoutMs: 6 * 60 * 1000 },
+    );
+  }
+
+  gitPull(
+    projectId: string,
+  ): Promise<{ branch: string; pulled: number; upstream: string }> {
+    return this.postJson(
+      `/projects/${encodeURIComponent(projectId)}/git/pull`,
+      {},
+      { timeoutMs: 6 * 60 * 1000 },
+    );
+  }
+
   gitBranches(projectId: string): Promise<RunnerGitBranchList> {
     return this.getJson(`/projects/${encodeURIComponent(projectId)}/git/branches`);
   }
 
-  gitBranch(projectId: string, input: { action: 'create' | 'switch' | 'list'; name?: string }): Promise<{ branch?: string; branches?: Array<{ name: string; current: boolean; hash: string }> }> {
+  gitBranch(projectId: string, input: { action: 'create' | 'switch' | 'delete' | 'list'; name?: string }): Promise<{ branch?: string; branches?: Array<{ name: string; current: boolean; hash: string }> }> {
     return this.postJson(`/projects/${encodeURIComponent(projectId)}/git/branch`, input);
   }
 
-  restoreCheckpoint(projectId: string, checkpointId: string): Promise<RunnerCheckpointRestore> {
+  restoreCheckpoint(
+    projectId: string,
+    checkpointId: string,
+    paths?: string[],
+  ): Promise<RunnerCheckpointRestore> {
     return this.postJson(
       `/projects/${encodeURIComponent(projectId)}/checkpoints/${encodeURIComponent(checkpointId)}/restore`,
-      {},
+      paths === undefined ? {} : { paths },
     );
   }
 
-  createCheckpointMarker(projectId: string, checkpointId: string): Promise<{ ok: boolean }> {
+  previewCheckpoint(projectId: string, checkpointId: string): Promise<RunnerCheckpointPreview> {
+    return this.getJson(
+      `/projects/${encodeURIComponent(projectId)}/checkpoints/${encodeURIComponent(checkpointId)}/preview`,
+    );
+  }
+
+  createCheckpointSnapshot(
+    projectId: string,
+    checkpointId: string,
+  ): Promise<RunnerCheckpointSnapshot> {
     return this.postJson(
-      `/projects/${encodeURIComponent(projectId)}/checkpoints/${encodeURIComponent(checkpointId)}/marker`,
+      `/projects/${encodeURIComponent(projectId)}/checkpoints/${encodeURIComponent(checkpointId)}/snapshot`,
       {},
+      { timeoutMs: 120_000 },
     );
   }
 
-  terminalWebSocketUrl(projectId: string, cwd?: string): string {
+  terminalWebSocketUrl(
+    projectId: string,
+    cwd?: string,
+    terminalId?: string,
+    since?: number,
+  ): string {
     const url = new URL(this.baseUrl);
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
     url.pathname = `/projects/${encodeURIComponent(projectId)}/terminal`;
     url.search = '';
     if (cwd) url.searchParams.set('cwd', cwd);
+    if (terminalId) url.searchParams.set('terminalId', terminalId);
+    if (since !== undefined) url.searchParams.set('since', String(since));
     return url.toString();
   }
 

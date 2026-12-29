@@ -50,6 +50,8 @@ jobs:
           test -s dist/portable/rumecode-portable.tar.gz
           test -s dist/portable/rumecode-portable.zip
           test -s dist/portable/SHA256SUMS.txt
+          test -f dist/portable/rumecode-portable/app/apps/web/public/monaco/vs/loader.js
+          test -n "$(find dist/portable/rumecode-portable/app/apps/web/public/monaco/vs -name '*worker*.js' -print -quit)"
           cat dist/portable/SHA256SUMS.txt
       - name: Create GitHub release
         env:

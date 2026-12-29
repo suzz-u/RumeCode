@@ -64,7 +64,10 @@ These can be set in the environment of the individual process or service.
 Most behavior is configured in **Settings** and stored on the server:
 
 - **General** — workspace name, interface language, AI response language, timezone,
-  date format, startup screen and automatic saving of settings changes.
+  date format, startup screen and automatic saving of settings changes. The account
+  card changes the administrator password (current, new and confirmation fields), lists
+  active sessions with the current session marked, signs out individual sessions, and
+  can sign out all other sessions while keeping this one signed in.
 - **Appearance** — theme (dark by default), accent color, font family, UI font size,
   animations and density.
 - **AI providers** — add and edit providers, test connections, discover models and
@@ -73,8 +76,9 @@ Most behavior is configured in **Settings** and stored on the server:
   context window, output limits, sampling, streaming, tool calling, image input and
   per-million-token pricing.
 - **Agent** — default mode, default and fallback models, maximum steps, runtime,
-  token and cost budgets, consecutive error limit, repeated-call threshold,
-  automatic summarization and retries.
+  token and cost budgets, a monthly cost budget with 80% warning and 100% limit-reached
+  alerts, consecutive error limit, repeated-call threshold, automatic summarization and
+  retries.
 - **Permissions** — read files, create/edit files, delete files, run commands, git
   add/commit, update tasks, network commands and restore checkpoints can be set to
   Allow, Ask or Deny. Deleting files, push/history-rewriting commands and guarded
@@ -85,8 +89,11 @@ Most behavior is configured in **Settings** and stored on the server:
   preferences and reset the panel layout.
 - **About** — version, repository, license, changelog, server logs and sign out.
 
-Project settings (`.rumecode/permissions.json`) can only make the global permission
-policy stricter.
+Project permissions are edited in the workspace under **Project info → Permissions** and
+stored in `.rumecode/permissions.json` (saved atomically through the runner). Project
+settings can only make the global permission policy stricter; options looser than the
+global setting are disabled with an explanation, each operation can be returned to
+inherit, and the effective decision is shown for every operation.
 
 ## Reverse proxy and HTTPS
 

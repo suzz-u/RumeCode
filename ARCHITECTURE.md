@@ -176,5 +176,8 @@ packages.
   read-only root bind.
 - ZIP imports are checked for traversal, symlink entries, entry count and uncompressed
   size before extraction.
-- Checkpoint restore skips files changed by the user after the snapshot, and reports
-  conflicts.
+- Automatic checkpoints record before/after states for each AI file-mutating tool.
+  Manual checkpoints save a full snapshot of editable project files in the runner's
+  checkpoint state directory, along with a log of paths changed through file UI
+  operations after the snapshot. Restore previews and reports conflicts, skipping paths
+  the user changed after a manual snapshot while reverting or removing drifted AI files.

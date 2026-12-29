@@ -13,6 +13,7 @@ import {
   FileText,
   Info,
   Loader2,
+  LockKeyhole,
   LogOut,
   Palette,
   RefreshCw,
@@ -50,7 +51,8 @@ import {
 } from '@rumecode/shared';
 import type { MessageKey } from '@rumecode/i18n';
 import { useAppSettings } from '@/context/app-settings';
-import { api, triggerBlobDownload } from '@/lib/api';
+import { api, ApiClientError, triggerBlobDownload } from '@/lib/api';
+import { formatDateTime } from '@/lib/format';
 import { useUiStore } from '@/store/ui';
 import { ConfirmDialog } from './confirm-dialog';
 import { NumberField } from './number-field';
@@ -177,6 +179,7 @@ const SETTINGS_KEYS: Array<keyof Settings> = [
   'maxRuntimeMs',
   'maxTokenBudget',
   'maxCostUsd',
+  'monthlyCostBudgetUsd',
   'maxConsecutiveErrors',
   'loopDetectionThreshold',
   'autoSummarize',
@@ -268,6 +271,14 @@ function validateSettings(draft: Settings): FieldErrors {
       draft.maxCostUsd > 1_000_000)
   ) {
     errors.maxCostUsd = 'errors.validation';
+  }
+  if (
+    draft.monthlyCostBudgetUsd !== null &&
+    (!Number.isFinite(draft.monthlyCostBudgetUsd) ||
+      draft.monthlyCostBudgetUsd < 0 ||
+      draft.monthlyCostBudgetUsd > 1_000_000)
+  ) {
+    errors.monthlyCostBudgetUsd = 'errors.validation';
   }
   return errors;
 }
@@ -426,6 +437,350 @@ function GeneralSection({
           checked={draft.autoSave}
           onCheckedChange={(checked) => update('autoSave', checked)}
         />
+      </div>
+    </div>
+  );
+}
+
+function AccountSection({ username }: { username: string }) {
+  const { t, locale, settings } = useAppSettings();
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const [currentPassword, setCurrentPassword] = React.useState('');
+  const [newPassword, setNewPassword] = React.useState('');
+  const [confirmPassword, setConfirmPassword] = React.useState('');
+  const [passwordError, setPasswordError] = React.useState<string | null>(null);
+  const [changingPassword, setChangingPassword] = React.useState(false);
+  const [revokingOthers, setRevokingOthers] = React.useState(false);
+  const [revokingSessionId, setRevokingSessionId] = React.useState<string | null>(null);
+
+  const sessionsQuery = useQuery({
+    queryKey: ['auth-sessions'],
+    queryFn: () => api.listAuthSessions(),
+  });
+  const sessions = sessionsQuery.data?.sessions ?? [];
+
+  const describeAccountError = (error: unknown): string => {
+    if (error instanceof ApiClientError && error.code === 'RATE_LIMITED') {
+      return t('settings.account.rateLimited');
+    }
+    return describeApiError(error, t);
+  };
+
+  const changePassword = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setPasswordError(null);
+    if (!currentPassword) {
+      setPasswordError(t('settings.account.currentPasswordRequired'));
+      return;
+    }
+    if (newPassword.length < 10) {
+      setPasswordError(t('errors.passwordTooShort'));
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordError(t('settings.account.passwordMismatch'));
+      return;
+    }
+    if (newPassword === currentPassword) {
+      setPasswordError(t('errors.passwordUnchanged'));
+      return;
+    }
+    setChangingPassword(true);
+    try {
+      await api.changePassword(currentPassword, newPassword);
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      await queryClient.invalidateQueries({ queryKey: ['auth-sessions'] });
+      toast({ title: t('settings.account.passwordChanged'), variant: 'success' });
+    } catch (error) {
+      setPasswordError(describeAccountError(error));
+    } finally {
+      setChangingPassword(false);
+    }
+  };
+
+  const revokeOthers = async () => {
+    setRevokingOthers(true);
+    try {
+      const result = await api.revokeOtherSessions();
+      await queryClient.invalidateQueries({ queryKey: ['auth-sessions'] });
+      if (result.revoked > 0) {
+        toast({
+          title: t('settings.account.revokeSuccess'),
+          description: t('settings.account.revokedCount', { count: result.revoked }),
+          variant: 'success',
+        });
+      } else {
+        toast({ title: t('settings.account.noOtherSessions'), variant: 'info' });
+      }
+    } catch (error) {
+      toast({
+        title: t('settings.account.revokeFailed'),
+        description: describeAccountError(error),
+        variant: 'error',
+      });
+    } finally {
+      setRevokingOthers(false);
+    }
+  };
+
+  const revokeSession = async (sessionId: string) => {
+    setRevokingSessionId(sessionId);
+    try {
+      await api.revokeAuthSession(sessionId);
+      await queryClient.invalidateQueries({ queryKey: ['auth-sessions'] });
+      toast({ title: t('settings.account.sessionSignedOut'), variant: 'success' });
+    } catch (error) {
+      if (error instanceof ApiClientError && error.code === 'SESSION_NOT_FOUND') {
+        void queryClient.invalidateQueries({ queryKey: ['auth-sessions'] });
+      }
+      toast({
+        title: t('settings.account.sessionSignOutFailed'),
+        description: describeApiError(error, t),
+        variant: 'error',
+      });
+    } finally {
+      setRevokingSessionId(null);
+    }
+  };
+
+  return (
+    <div className="mt-6 border-t border-border pt-5">
+      <div className="mb-4">
+        <h2 className="text-sm font-semibold tracking-tight text-foreground">
+          {t('settings.account.title')}
+        </h2>
+        <p className="mt-1 max-w-xl text-xs leading-5 text-muted">
+          {t('settings.account.description', { username })}
+        </p>
+      </div>
+      <div className="space-y-3">
+        <form
+          onSubmit={(event) => void changePassword(event)}
+          className="rounded-md border border-border bg-background p-3"
+        >
+          <div className="space-y-3">
+            <div className="grid gap-1.5">
+              <Label htmlFor="account-current-password">
+                {t('settings.account.currentPassword')}
+              </Label>
+              <Input
+                id="account-current-password"
+                type="password"
+                autoComplete="current-password"
+                value={currentPassword}
+                onChange={(event) => {
+                  setCurrentPassword(event.target.value);
+                  setPasswordError(null);
+                }}
+                maxLength={300}
+                disabled={changingPassword}
+              />
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid gap-1.5">
+                <Label htmlFor="account-new-password">
+                  {t('settings.account.newPassword')}
+                </Label>
+                <Input
+                  id="account-new-password"
+                  type="password"
+                  autoComplete="new-password"
+                  value={newPassword}
+                  onChange={(event) => {
+                    setNewPassword(event.target.value);
+                    setPasswordError(null);
+                  }}
+                  maxLength={200}
+                  disabled={changingPassword}
+                />
+              </div>
+              <div className="grid gap-1.5">
+                <Label htmlFor="account-confirm-password">
+                  {t('settings.account.confirmPassword')}
+                </Label>
+                <Input
+                  id="account-confirm-password"
+                  type="password"
+                  autoComplete="new-password"
+                  value={confirmPassword}
+                  onChange={(event) => {
+                    setConfirmPassword(event.target.value);
+                    setPasswordError(null);
+                  }}
+                  maxLength={200}
+                  disabled={changingPassword}
+                />
+              </div>
+            </div>
+            <p className="text-[11px] leading-4 text-muted">
+              {t('settings.account.passwordHint')}
+            </p>
+            {passwordError ? (
+              <p
+                role="alert"
+                className="rounded-md border border-destructive/30 bg-destructive/5 px-2.5 py-2 text-[11px] text-destructive"
+              >
+                {passwordError}
+              </p>
+            ) : null}
+            <div className="flex justify-end">
+              <Button
+                type="submit"
+                variant="outline"
+                size="sm"
+                className="h-7"
+                disabled={changingPassword}
+              >
+                {changingPassword ? <Loader2 className="animate-spin" /> : <LockKeyhole />}
+                {changingPassword
+                  ? t('settings.account.changingPassword')
+                  : t('settings.account.changePassword')}
+              </Button>
+            </div>
+          </div>
+        </form>
+        <div className="rounded-md border border-border bg-background p-3">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-foreground">
+                {t('settings.account.sessionsTitle')}
+              </p>
+              <p className="mt-1 max-w-xl text-[11px] leading-4 text-muted">
+                {t('settings.account.sessionsHint')}
+              </p>
+            </div>
+            {sessionsQuery.data ? (
+              <Badge variant="neutral">
+                {t('settings.account.sessionsCount', { count: sessions.length })}
+              </Badge>
+            ) : null}
+          </div>
+          <div className="mt-3">
+            {sessionsQuery.isLoading ? (
+              <p className="flex items-center gap-1.5 text-[11px] text-muted">
+                <Loader2 className="size-3 animate-spin" />
+                {t('settings.account.sessionsLoading')}
+              </p>
+            ) : sessionsQuery.isError ? (
+              <div className="rounded-md border border-destructive/30 bg-destructive/5 p-2 text-[11px] text-destructive">
+                <p className="break-words">
+                  {t('settings.account.sessionsLoadFailed')}
+                  {sessionsQuery.error ? ` ${describeApiError(sessionsQuery.error, t)}` : ''}
+                </p>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="mt-2 h-6 px-2 text-[10px]"
+                  onClick={() => void sessionsQuery.refetch()}
+                >
+                  {t('common.retry')}
+                </Button>
+              </div>
+            ) : sessions.length === 0 ? (
+              <p className="text-[11px] text-muted">{t('settings.account.sessionsEmpty')}</p>
+            ) : (
+              <div className="space-y-1.5">
+                {sessions.map((session) => (
+                  <div
+                    key={session.id}
+                    className="flex items-start justify-between gap-2 rounded-md border border-border bg-surface/50 p-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p
+                          className="break-words text-[11px] font-medium text-foreground"
+                          title={session.userAgent ?? undefined}
+                        >
+                          {session.userAgent || t('settings.account.unknownDevice')}
+                        </p>
+                        {session.current ? (
+                          <Badge variant="success">
+                            {t('settings.account.currentSession')}
+                          </Badge>
+                        ) : null}
+                      </div>
+                      <p className="mt-1 text-[10px] leading-4 text-muted">
+                        {t('settings.account.sessionCreated', {
+                          time: formatDateTime(
+                            session.createdAt,
+                            locale,
+                            settings.timezone,
+                            settings.dateFormat,
+                          ),
+                        })}
+                      </p>
+                      <p className="text-[10px] leading-4 text-muted">
+                        {t('settings.account.sessionLastSeen', {
+                          time: formatDateTime(
+                            session.lastSeenAt,
+                            locale,
+                            settings.timezone,
+                            settings.dateFormat,
+                          ),
+                        })}
+                      </p>
+                      <p className="text-[10px] leading-4 text-muted">
+                        {t('settings.account.sessionExpires', {
+                          time: formatDateTime(
+                            session.expiresAt,
+                            locale,
+                            settings.timezone,
+                            settings.dateFormat,
+                          ),
+                        })}
+                      </p>
+                    </div>
+                    {session.current ? null : (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-6 shrink-0 px-2 text-[10px]"
+                        disabled={revokingSessionId !== null || revokingOthers}
+                        onClick={() => void revokeSession(session.id)}
+                      >
+                        {revokingSessionId === session.id ? (
+                          <Loader2 className="animate-spin" />
+                        ) : (
+                          <LogOut className="size-3" />
+                        )}
+                        {revokingSessionId === session.id
+                          ? t('settings.account.signingOutSession')
+                          : t('settings.account.signOutSession')}
+                      </Button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+        <div className="rounded-md border border-border bg-background p-3">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-foreground">
+                {t('settings.account.revokeOthers')}
+              </p>
+              <p className="mt-1 max-w-xl text-[11px] leading-4 text-muted">
+                {t('settings.account.revokeOthersHint')}
+              </p>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7"
+              onClick={() => void revokeOthers()}
+              disabled={revokingOthers || revokingSessionId !== null}
+            >
+              {revokingOthers ? <Loader2 className="animate-spin" /> : <LogOut />}
+              {revokingOthers
+                ? t('settings.account.revokingOthers')
+                : t('settings.account.revokeOthers')}
+            </Button>
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -689,6 +1044,27 @@ function AgentSection({
               nullable
             />
             {errors.maxCostUsd ? <FieldError errorKey={errors.maxCostUsd} /> : null}
+          </div>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid content-start gap-1.5">
+            <NumberField
+              id="settings-monthly-cost-budget"
+              label={t('settings.agent.monthlyCostBudget')}
+              hint={t('settings.agent.monthlyCostBudgetHint')}
+              placeholder={t('settings.agent.budgetUnlimited')}
+              value={draft.monthlyCostBudgetUsd}
+              onChange={(next) => update('monthlyCostBudgetUsd', next)}
+              min={0}
+              max={1_000_000}
+              step={0.01}
+              integer={false}
+              nullable
+            />
+            {errors.monthlyCostBudgetUsd ? (
+              <FieldError errorKey={errors.monthlyCostBudgetUsd} />
+            ) : null}
           </div>
         </div>
 
@@ -1227,7 +1603,12 @@ export function SettingsDialog({
 
   let content: React.ReactNode = null;
   if (section === 'general') {
-    content = <GeneralSection draft={draft} update={update} errors={errors} />;
+    content = (
+      <div>
+        <GeneralSection draft={draft} update={update} errors={errors} />
+        <AccountSection username={user.username} />
+      </div>
+    );
   } else if (section === 'appearance') {
     content = <AppearanceSection draft={draft} update={update} errors={errors} />;
   } else if (section === 'providers') {

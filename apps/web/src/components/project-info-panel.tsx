@@ -3,8 +3,12 @@
 import * as React from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  AlertTriangle,
   Download,
+  EyeOff,
+  FileText,
   Info,
+  Loader2,
   Plus,
   RotateCcw,
   Save,
@@ -13,6 +17,12 @@ import {
 import {
   Badge,
   Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
   Input,
   Label,
   Select,
@@ -20,15 +30,30 @@ import {
   Textarea,
   Tooltip,
 } from '@rumecode/ui';
-import type { AgentMode, CheckpointDto } from '@rumecode/shared';
+import type { MessageKey } from '@rumecode/i18n';
+import {
+  PERMISSION_DECISIONS,
+  PERMISSION_KEYS,
+  formatBytes,
+  permissionsFromSettings,
+  type AgentMode,
+  type CheckpointDto,
+  type CheckpointFileChange,
+  type PermissionDecision,
+  type PermissionKey,
+  type PermissionMap,
+} from '@rumecode/shared';
 import { useAppSettings } from '@/context/app-settings';
-import { api } from '@/lib/api';
-import { formatDateTime } from '@/lib/format';
+import { api, ApiClientError } from '@/lib/api';
+import { errorTranslationKey } from '@/lib/error-keys';
+import { formatDateTime, formatNumber } from '@/lib/format';
 import { useEditorStore } from '@/store/editor';
 import { useUiStore } from '@/store/ui';
 import { useToast } from './toast';
 import { ConfirmDialog } from './confirm-dialog';
 import { TextPromptDialog } from './text-prompt-dialog';
+import { IgnoreFilesDialog } from './ignore-files-dialog';
+import { InstructionFilesDialog } from './instruction-files-dialog';
 
 const MODE_LABEL_KEYS = {
   ask: 'modes.ask.label',
@@ -36,6 +61,64 @@ const MODE_LABEL_KEYS = {
   agent: 'modes.agent.label',
   auto: 'modes.auto.label',
 } as const;
+
+const CHECKPOINT_CHANGE_META: Record<
+  CheckpointFileChange,
+  { labelKey: MessageKey; variant: 'success' | 'warning' | 'destructive' }
+> = {
+  added: { labelKey: 'panels.info.checkpointChangeAdded', variant: 'success' },
+  modified: { labelKey: 'panels.info.checkpointChangeModified', variant: 'warning' },
+  deleted: { labelKey: 'panels.info.checkpointChangeDeleted', variant: 'destructive' },
+};
+
+const PERMISSION_DECISION_LABEL_KEYS: Record<PermissionDecision, MessageKey> = {
+  allow: 'settings.permissions.allow',
+  approval: 'settings.permissions.approval',
+  deny: 'settings.permissions.deny',
+};
+
+const PERMISSION_DECISION_ORDER: Record<PermissionDecision, number> = {
+  allow: 0,
+  approval: 1,
+  deny: 2,
+};
+
+const PROJECT_PERMISSION_ROWS: Array<{ key: PermissionKey; labelKey: MessageKey }> = [
+  { key: 'fs.read', labelKey: 'settings.permissions.read' },
+  { key: 'fs.write', labelKey: 'settings.permissions.write' },
+  { key: 'fs.delete', labelKey: 'settings.permissions.delete' },
+  { key: 'command.execute', labelKey: 'settings.permissions.command' },
+  { key: 'git.write', labelKey: 'settings.permissions.git' },
+  { key: 'task.write', labelKey: 'settings.permissions.task' },
+  { key: 'network', labelKey: 'settings.permissions.network' },
+  { key: 'checkpoint.restore', labelKey: 'settings.permissions.restore' },
+];
+
+function isStricterOrEqualPermission(
+  decision: PermissionDecision,
+  base: PermissionDecision,
+): boolean {
+  return PERMISSION_DECISION_ORDER[decision] >= PERMISSION_DECISION_ORDER[base];
+}
+
+function stricterPermission(
+  left: PermissionDecision,
+  right: PermissionDecision,
+): PermissionDecision {
+  return PERMISSION_DECISION_ORDER[left] >= PERMISSION_DECISION_ORDER[right] ? left : right;
+}
+
+function sanitizePermissionOverrides(
+  overrides: Partial<PermissionMap>,
+  globalPolicy: PermissionMap,
+): Partial<PermissionMap> {
+  const result: Partial<PermissionMap> = {};
+  for (const key of PERMISSION_KEYS) {
+    const value = overrides[key];
+    if (value && isStricterOrEqualPermission(value, globalPolicy[key])) result[key] = value;
+  }
+  return result;
+}
 
 export function ProjectInfoPanel() {
   const { t, locale, settings } = useAppSettings();
@@ -53,9 +136,18 @@ export function ProjectInfoPanel() {
   const [defaultModelId, setDefaultModelId] = React.useState('');
   const [defaultMode, setDefaultMode] = React.useState<AgentMode>('ask');
   const [saving, setSaving] = React.useState(false);
+  const [savingPermissions, setSavingPermissions] = React.useState(false);
+  const [permissionDraft, setPermissionDraft] = React.useState<Partial<PermissionMap>>({});
+  const [permissionsDirty, setPermissionsDirty] = React.useState(false);
   const [createCheckpointOpen, setCreateCheckpointOpen] = React.useState(false);
   const [restoreTarget, setRestoreTarget] = React.useState<CheckpointDto | null>(null);
+  const [selectedRestorePaths, setSelectedRestorePaths] = React.useState<Set<string>>(
+    new Set(),
+  );
+  const [restoringMode, setRestoringMode] = React.useState<'all' | 'selected' | null>(null);
   const [deleteOpen, setDeleteOpen] = React.useState(false);
+  const [ignoreFilesOpen, setIgnoreFilesOpen] = React.useState(false);
+  const [instructionFilesOpen, setInstructionFilesOpen] = React.useState(false);
 
   const projectQuery = useQuery({
     queryKey: ['project', projectId],
@@ -72,6 +164,29 @@ export function ProjectInfoPanel() {
     queryFn: () => api.listCheckpoints(projectId!),
     enabled: Boolean(projectId),
   });
+  const previewQuery = useQuery({
+    queryKey: ['project-checkpoint-preview', projectId, restoreTarget?.id],
+    queryFn: () => api.previewCheckpoint(projectId!, restoreTarget!.id),
+    enabled: Boolean(projectId && restoreTarget),
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  });
+  const restoreTargetId = restoreTarget?.id;
+  React.useEffect(() => {
+    const data = previewQuery.data;
+    if (!data || !restoreTargetId || data.checkpointId !== restoreTargetId) {
+      setSelectedRestorePaths(new Set());
+      return;
+    }
+    setSelectedRestorePaths(new Set(data.files.map((file) => file.path)));
+  }, [previewQuery.data, restoreTargetId]);
+  const permissionsQuery = useQuery({
+    queryKey: ['project-permissions', projectId],
+    queryFn: () => api.getProjectPermissions(projectId!),
+    enabled: Boolean(projectId),
+  });
+  const globalPolicy = React.useMemo(() => permissionsFromSettings(settings), [settings]);
 
   React.useEffect(() => {
     const project = projectQuery.data?.project;
@@ -82,6 +197,18 @@ export function ProjectInfoPanel() {
     setDefaultModelId(project.defaultModelId ?? '');
     setDefaultMode(project.defaultMode);
   }, [projectQuery.data?.project.id, projectQuery.data?.project.updatedAt]);
+
+  React.useEffect(() => {
+    setPermissionDraft({});
+    setPermissionsDirty(false);
+  }, [projectId]);
+
+  React.useEffect(() => {
+    if (!projectId || permissionsDirty) return;
+    const state = permissionsQuery.data?.permissions;
+    if (!state) return;
+    setPermissionDraft(sanitizePermissionOverrides(state.projectOverrides, globalPolicy));
+  }, [permissionsQuery.data, permissionsDirty, projectId, globalPolicy]);
 
   if (!projectId) {
     return (
@@ -108,6 +235,23 @@ export function ProjectInfoPanel() {
     );
   }
   const project = projectQuery.data.project;
+  const preview = previewQuery.data;
+  const restoring = restoringMode !== null;
+  const listedConflictPaths = new Set(
+    (preview?.files ?? []).map((file) => file.path),
+  );
+  const unlistedConflicts = (preview?.conflicts ?? []).filter(
+    (conflict) => !listedConflictPaths.has(conflict.path),
+  );
+  const toggleRestorePath = (path: string) => {
+    if (restoring) return;
+    setSelectedRestorePaths((current) => {
+      const next = new Set(current);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+  };
 
   const saveProject = async () => {
     if (!name.trim()) return;
@@ -134,29 +278,67 @@ export function ProjectInfoPanel() {
     }
   };
 
-  const restoreCheckpoint = async (checkpoint: CheckpointDto) => {
+  const savePermissions = async () => {
+    if (!projectId) return;
+    setSavingPermissions(true);
     try {
-      const result = await api.restoreCheckpoint(projectId, checkpoint.id);
+      const overrides = sanitizePermissionOverrides(permissionDraft, globalPolicy);
+      const result = await api.updateProjectPermissions(projectId, overrides);
+      queryClient.setQueryData(['project-permissions', projectId], result);
+      setPermissionDraft(result.permissions.projectOverrides);
+      setPermissionsDirty(false);
+      toast({ title: t('project.permissionsSaved'), variant: 'success' });
+    } catch (error) {
+      let description = error instanceof Error ? error.message : undefined;
+      if (error instanceof ApiClientError) {
+        const key = errorTranslationKey(error.code) as MessageKey;
+        if (key !== 'errors.generic') description = t(key);
+        if (error.details) {
+          description = description ? `${description} ${error.details}` : error.details;
+        }
+      }
+      toast({
+        title: t('project.permissionsSaveFailed'),
+        description,
+        variant: 'error',
+      });
+    } finally {
+      setSavingPermissions(false);
+    }
+  };
+
+  const restoreCheckpoint = async (checkpoint: CheckpointDto, paths?: string[]) => {
+    if (restoringMode !== null) return;
+    setRestoringMode(paths === undefined ? 'all' : 'selected');
+    try {
+      const result = await api.restoreCheckpoint(projectId, checkpoint.id, paths);
       toast({
         title: t('panels.info.checkpointRestored'),
         description:
           result.conflicts.length > 0
-            ? t('panels.info.checkpointConflicts', { count: result.conflicts.length })
-            : `${result.restoredFiles} file(s)`,
+            ? t('panels.info.checkpointRestoreWithConflicts', {
+                restored: result.restoredFiles,
+                conflicts: result.conflicts.length,
+              })
+            : t('panels.info.checkpointRestoredFiles', { count: result.restoredFiles }),
         variant: result.conflicts.length > 0 ? 'warning' : 'success',
       });
       clearEditor();
       void queryClient.invalidateQueries({ queryKey: ['project-checkpoints', projectId] });
+      void queryClient.invalidateQueries({ queryKey: ['project-checkpoint-preview', projectId] });
       void queryClient.invalidateQueries({ queryKey: ['tree', projectId] });
       void queryClient.invalidateQueries({ queryKey: ['file', projectId] });
       void queryClient.invalidateQueries({ queryKey: ['git', projectId] });
       setRestoreTarget(null);
+      setSelectedRestorePaths(new Set());
     } catch (error) {
       toast({
         title: t('errors.generic'),
         description: error instanceof Error ? error.message : undefined,
         variant: 'error',
       });
+    } finally {
+      setRestoringMode(null);
     }
   };
 
@@ -308,6 +490,12 @@ export function ProjectInfoPanel() {
                         settings.timezone,
                         settings.dateFormat,
                       )}
+                      {checkpoint.kind === 'snapshot' && checkpoint.fileCount !== null
+                        ? ` · ${t('panels.info.checkpointSnapshotMeta', {
+                            count: formatNumber(checkpoint.fileCount, locale),
+                            size: formatBytes(checkpoint.totalBytes ?? 0),
+                          })}`
+                        : ''}
                       {checkpoint.restoredAt ? ` · ${t('panels.info.restoreCheckpoint')}` : ''}
                     </p>
                   </div>
@@ -320,7 +508,10 @@ export function ProjectInfoPanel() {
                         variant="ghost"
                         size="icon-sm"
                         className="size-6"
-                        onClick={() => setRestoreTarget(checkpoint)}
+                        onClick={() => {
+                          setRestoreTarget(checkpoint);
+                          setSelectedRestorePaths(new Set());
+                        }}
                         aria-label={t('panels.info.restoreCheckpoint')}
                       >
                         <RotateCcw />
@@ -333,10 +524,148 @@ export function ProjectInfoPanel() {
           )}
         </div>
 
+        <div className="space-y-2 border-t border-border pt-3">
+          <div>
+            <p className="text-[11px] font-medium uppercase tracking-wide text-muted">
+              {t('project.permissions')}
+            </p>
+            <p className="mt-1 text-[11px] leading-4 text-muted">
+              {t('project.permissionsHint')}
+            </p>
+          </div>
+          {permissionsQuery.isLoading ? (
+            <div className="space-y-1.5">
+              <Skeleton className="h-12 w-full" />
+              <Skeleton className="h-12 w-full" />
+              <Skeleton className="h-12 w-full" />
+            </div>
+          ) : permissionsQuery.isError ? (
+            <div className="rounded-md border border-destructive/30 bg-destructive/5 p-2 text-[11px] text-destructive">
+              <p>{t('project.permissionsLoadFailed')}</p>
+              {permissionsQuery.error instanceof Error ? (
+                <p className="mt-1 break-words">{permissionsQuery.error.message}</p>
+              ) : null}
+              <Button
+                variant="outline"
+                size="sm"
+                className="mt-2 h-6 px-2 text-[10px]"
+                onClick={() => void permissionsQuery.refetch()}
+              >
+                {t('common.retry')}
+              </Button>
+            </div>
+          ) : (
+            <>
+              {permissionsQuery.data?.permissions.fileError ? (
+                <div className="flex items-start gap-1.5 rounded-md border border-warning/25 bg-warning/5 p-2 text-[11px] leading-4 text-warning">
+                  <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                  <span>
+                    {permissionsQuery.data.permissions.fileError === 'invalid_json'
+                      ? t('project.permissionsFileInvalidJson')
+                      : t('project.permissionsFileInvalidSchema')}
+                  </span>
+                </div>
+              ) : null}
+              <div className="space-y-1.5">
+                {PROJECT_PERMISSION_ROWS.map((row) => {
+                  const globalDecision = globalPolicy[row.key];
+                  const stored = permissionDraft[row.key];
+                  const override =
+                    stored && isStricterOrEqualPermission(stored, globalDecision)
+                      ? stored
+                      : undefined;
+                  const effective = override
+                    ? stricterPermission(globalDecision, override)
+                    : globalDecision;
+                  return (
+                    <div
+                      key={row.key}
+                      className="rounded-md border border-border bg-background p-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-medium text-foreground">
+                          {t(row.labelKey)}
+                        </span>
+                        <span className="shrink-0 text-[10px] text-muted">
+                          {t('project.permissionsEffective', {
+                            value: t(PERMISSION_DECISION_LABEL_KEYS[effective]),
+                          })}
+                        </span>
+                      </div>
+                      <Select
+                        id={`project-permission-${row.key}`}
+                        aria-label={t(row.labelKey)}
+                        value={override ?? ''}
+                        onChange={(event) => {
+                          const value = event.target.value as PermissionDecision | '';
+                          setPermissionDraft((current) => {
+                            const next = { ...current };
+                            if (value) next[row.key] = value;
+                            else delete next[row.key];
+                            return next;
+                          });
+                          setPermissionsDirty(true);
+                        }}
+                        className="mt-1.5 h-8 text-[11px]"
+                      >
+                        <option value="">
+                          {t('project.permissionsInherit', {
+                            value: t(PERMISSION_DECISION_LABEL_KEYS[globalDecision]),
+                          })}
+                        </option>
+                        {PERMISSION_DECISIONS.map((decision) => (
+                          <option
+                            key={decision}
+                            value={decision}
+                            disabled={!isStricterOrEqualPermission(decision, globalDecision)}
+                          >
+                            {t(PERMISSION_DECISION_LABEL_KEYS[decision])}
+                          </option>
+                        ))}
+                      </Select>
+                      <p className="mt-1 text-[10px] text-muted">
+                        {t('project.permissionsGlobal', {
+                          value: t(PERMISSION_DECISION_LABEL_KEYS[globalDecision]),
+                        })}
+                      </p>
+                      {globalDecision !== 'allow' ? (
+                        <p className="text-[10px] text-muted">
+                          {t('project.permissionsLooserDisabled', {
+                            global: t(PERMISSION_DECISION_LABEL_KEYS[globalDecision]),
+                          })}
+                        </p>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+              <Button
+                size="sm"
+                onClick={() => void savePermissions()}
+                disabled={
+                  savingPermissions ||
+                  (!permissionsDirty && !permissionsQuery.data?.permissions.fileError)
+                }
+              >
+                <Save />
+                {savingPermissions ? t('app.saving') : t('common.save')}
+              </Button>
+            </>
+          )}
+        </div>
+
         <div className="flex flex-wrap gap-1.5 border-t border-border pt-3">
           <Button variant="outline" size="sm" onClick={() => void exportZip()}>
             <Download />
             {t('project.exportZip')}
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => setIgnoreFilesOpen(true)}>
+            <EyeOff />
+            {t('ignoreFiles.open')}
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => setInstructionFilesOpen(true)}>
+            <FileText />
+            {t('instructionFiles.open')}
           </Button>
           <Button variant="outline" size="sm" onClick={() => setDeleteOpen(true)} className="text-destructive">
             <Trash2 />
@@ -354,23 +683,219 @@ export function ProjectInfoPanel() {
         confirmLabel={t('common.create')}
         cancelLabel={t('common.cancel')}
         onSubmit={async (value) => {
-          await api.createCheckpoint(projectId, value);
+          const result = await api.createCheckpoint(projectId, value);
           void queryClient.invalidateQueries({ queryKey: ['project-checkpoints', projectId] });
-          toast({ title: t('git.checkpoint'), description: value, variant: 'success' });
+          const created = result.checkpoint;
+          toast({
+            title: t('git.checkpoint'),
+            description:
+              created.kind === 'snapshot' && created.fileCount !== null
+                ? `${value} · ${t('panels.info.checkpointCreatedSummary', {
+                    count: formatNumber(created.fileCount, locale),
+                    size: formatBytes(created.totalBytes ?? 0),
+                  })}`
+                : value,
+            variant: 'success',
+          });
         }}
       />
-      <ConfirmDialog
+      <Dialog
         open={Boolean(restoreTarget)}
         onOpenChange={(open) => {
-          if (!open) setRestoreTarget(null);
+          if (!open && !restoring) {
+            setRestoreTarget(null);
+            setSelectedRestorePaths(new Set());
+          }
         }}
-        title={t('panels.info.restoreCheckpoint')}
-        description={restoreTarget?.label}
-        confirmLabel={t('panels.info.restoreCheckpoint')}
-        cancelLabel={t('common.cancel')}
-        onConfirm={async () => {
-          if (restoreTarget) await restoreCheckpoint(restoreTarget);
-        }}
+      >
+        <DialogContent className="max-w-xl">
+          <DialogHeader>
+            <DialogTitle>{t('panels.info.restoreCheckpoint')}</DialogTitle>
+            <DialogDescription>{restoreTarget?.label ?? ''}</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 text-xs">
+            {previewQuery.isLoading ? (
+              <p className="text-muted">{t('panels.info.checkpointPreviewLoading')}</p>
+            ) : null}
+            {previewQuery.isError ? (
+              <p className="text-destructive">
+                {t('panels.info.checkpointPreviewError')}
+                {previewQuery.error instanceof Error ? ` ${previewQuery.error.message}` : ''}
+              </p>
+            ) : null}
+            {preview ? (
+              preview.kind === 'empty' ? (
+                <p className="text-muted">{t('panels.info.checkpointPreviewEmpty')}</p>
+              ) : (
+                <>
+                  <p className="font-medium text-foreground">
+                    {preview.filesToRestore > 0
+                      ? t('panels.info.checkpointPreviewFiles', {
+                          count: formatNumber(preview.filesToRestore, locale),
+                        })
+                      : preview.hasChanges
+                        ? t('panels.info.checkpointPreviewFolderChanges')
+                        : preview.conflicts.length === 0
+                          ? t('panels.info.checkpointPreviewNoChanges')
+                          : t('panels.info.checkpointPreviewNothingToRestore')}
+                  </p>
+                  {preview.conflicts.length > 0 ? (
+                    <p className="text-warning">
+                      {t('panels.info.checkpointPreviewConflicts', {
+                        count: formatNumber(preview.conflicts.length, locale),
+                      })}
+                    </p>
+                  ) : (
+                    <p className="text-muted">
+                      {t('panels.info.checkpointPreviewNoConflicts')}
+                    </p>
+                  )}
+                  {preview.files.length > 0 ? (
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-[11px] font-medium text-muted">
+                          {t('panels.info.checkpointFileList')}
+                        </p>
+                        <div className="flex items-center gap-1">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="h-6 px-1.5 text-[10px]"
+                            disabled={
+                              restoring ||
+                              selectedRestorePaths.size === preview.files.length
+                            }
+                            onClick={() =>
+                              setSelectedRestorePaths(
+                                new Set(preview.files.map((file) => file.path)),
+                              )
+                            }
+                          >
+                            {t('panels.info.checkpointSelectAll')}
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="h-6 px-1.5 text-[10px]"
+                            disabled={restoring || selectedRestorePaths.size === 0}
+                            onClick={() => setSelectedRestorePaths(new Set())}
+                          >
+                            {t('panels.info.checkpointDeselectAll')}
+                          </Button>
+                        </div>
+                      </div>
+                      <div className="max-h-56 overflow-y-auto rounded-md border border-border bg-background">
+                        {preview.files.map((file) => {
+                          const meta = CHECKPOINT_CHANGE_META[file.change];
+                          return (
+                            <label
+                              key={file.path}
+                              className="flex cursor-pointer items-start gap-2 border-b border-border px-2 py-1.5 last:border-b-0 hover:bg-hover/50"
+                              title={file.conflict ? file.reason ?? undefined : file.path}
+                            >
+                              <input
+                                type="checkbox"
+                                className="mt-0.5 size-3.5 shrink-0 cursor-pointer"
+                                style={{ accentColor: 'var(--accent)' }}
+                                checked={selectedRestorePaths.has(file.path)}
+                                disabled={restoring}
+                                onChange={() => toggleRestorePath(file.path)}
+                                aria-label={file.path}
+                              />
+                              <span className="min-w-0 flex-1 break-all font-mono text-[11px] text-foreground">
+                                {file.path}
+                              </span>
+                              <span className="flex shrink-0 items-center gap-1">
+                                <Badge variant={meta.variant}>{t(meta.labelKey)}</Badge>
+                                {file.conflict ? (
+                                  <Badge variant="warning">
+                                    {t('panels.info.checkpointConflictBadge')}
+                                  </Badge>
+                                ) : null}
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : null}
+                  {unlistedConflicts.length > 0 ? (
+                    <div className="max-h-28 overflow-y-auto rounded border border-border bg-background p-1.5 font-mono text-[11px] text-muted">
+                      {unlistedConflicts.map((conflict) => (
+                        <span
+                          key={conflict.path}
+                          className="block truncate"
+                          title={conflict.reason}
+                        >
+                          {conflict.path}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+                </>
+              )
+            ) : null}
+          </div>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setRestoreTarget(null);
+                setSelectedRestorePaths(new Set());
+              }}
+              disabled={restoring}
+            >
+              {t('common.cancel')}
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => {
+                if (restoreTarget) void restoreCheckpoint(restoreTarget);
+              }}
+              disabled={
+                restoring ||
+                previewQuery.isLoading ||
+                previewQuery.isError ||
+                !preview ||
+                preview.kind === 'empty' ||
+                !preview.hasChanges
+              }
+            >
+              {restoringMode === 'all' ? <Loader2 className="animate-spin" /> : null}
+              {t('panels.info.restoreAll')}
+            </Button>
+            <Button
+              onClick={() => {
+                if (restoreTarget) {
+                  void restoreCheckpoint(restoreTarget, [...selectedRestorePaths]);
+                }
+              }}
+              disabled={
+                restoring ||
+                previewQuery.isLoading ||
+                previewQuery.isError ||
+                !preview ||
+                preview.kind === 'empty' ||
+                selectedRestorePaths.size === 0
+              }
+            >
+              {restoringMode === 'selected' ? <Loader2 className="animate-spin" /> : null}
+              {t('panels.info.restoreSelected')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <IgnoreFilesDialog
+        open={ignoreFilesOpen}
+        onOpenChange={setIgnoreFilesOpen}
+        projectId={projectId}
+      />
+      <InstructionFilesDialog
+        open={instructionFilesOpen}
+        onOpenChange={setInstructionFilesOpen}
+        projectId={projectId}
       />
       <ConfirmDialog
         open={deleteOpen}

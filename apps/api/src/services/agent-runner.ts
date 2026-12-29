@@ -1,9 +1,10 @@
-import { and, asc, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import {
   createId,
   estimateTokens,
   parseJsonArray,
   type AgentMode,
+  type ChatCompactResult,
   type ChatStatus,
   type CheckpointDto,
   type ModelWithProvider,
@@ -47,6 +48,7 @@ import {
 } from '@rumecode/database';
 import {
   ApiError,
+  badRequest,
   conflict,
   notFound,
 } from '../lib/errors';
@@ -55,6 +57,7 @@ import type { ModelService } from './models';
 import type { ProjectService } from './projects';
 import { getSettings } from './settings';
 import type { ToolExecutor } from './tool-executor';
+import { computeChatUsage } from './usage';
 import {
   activeRunElapsedMs,
   buildProviderMessages,
@@ -70,6 +73,9 @@ import {
 } from './agent-context';
 
 const SUMMARY_KEEP_MESSAGES = 6;
+const API_RESTART_ERROR_CODE = 'API_RESTARTED';
+const API_RESTART_ERROR_MESSAGE =
+  'The API server restarted while this run was in progress. Resume the run to continue.';
 
 const PROJECT_REQUIRED_TOOLS = new Set([
   'list_directory',
@@ -232,6 +238,7 @@ function latestToolCallIds(rows: ToolCallRow[]): ToolCallRow[] {
 
 export class AgentRunner {
   private readonly activeRuns = new Map<string, AbortController>();
+  private readonly compactingChats = new Set<string>();
 
   constructor(
     private readonly db: RumeDatabase,
@@ -480,34 +487,70 @@ export class AgentRunner {
   }
 
   recoverInterruptedRuns(): void {
-    const runningRuns = this.db
+    const now = Date.now();
+    const orphanedRuns = this.db
       .select()
       .from(agentRunsTable)
-      .where(eq(agentRunsTable.status, 'running'))
+      .where(inArray(agentRunsTable.status, ['running', 'queued']))
+      .orderBy(asc(agentRunsTable.startedAt), asc(agentRunsTable.id))
       .all();
-    const now = Date.now();
-    for (const run of runningRuns) {
+    const affectedChatIds = new Set<string>();
+    for (const run of orphanedRuns) {
       const active = activeRunElapsedMs(run, now);
       this.updateRun(run.id, {
         status: 'paused',
         activeMs: active,
         segmentStartedAt: null,
+        finishedAt: null,
+        errorCode: API_RESTART_ERROR_CODE,
+        errorMessage: API_RESTART_ERROR_MESSAGE,
       });
+      affectedChatIds.add(run.chatId);
     }
+    const staleChats = this.db
+      .select({ id: chatsTable.id })
+      .from(chatsTable)
+      .where(inArray(chatsTable.status, ['running', 'queued']))
+      .all();
+    for (const chat of staleChats) {
+      affectedChatIds.add(chat.id);
+    }
+    if (affectedChatIds.size === 0) return;
+    const chatIds = [...affectedChatIds];
     this.db
       .update(chatsTable)
-      .set({ status: 'paused', updatedAt: now })
-      .where(eq(chatsTable.status, 'running'))
+      .set({
+        status: 'paused',
+        errorCode: API_RESTART_ERROR_CODE,
+        errorMessage: API_RESTART_ERROR_MESSAGE,
+        updatedAt: now,
+      })
+      .where(inArray(chatsTable.id, chatIds))
       .run();
     this.db
-      .update(chatsTable)
-      .set({ status: 'paused', updatedAt: now })
-      .where(eq(chatsTable.status, 'queued'))
+      .update(messagesTable)
+      .set({
+        status: 'error',
+        errorCode: API_RESTART_ERROR_CODE,
+        errorMessage: API_RESTART_ERROR_MESSAGE,
+      })
+      .where(
+        and(
+          inArray(messagesTable.chatId, chatIds),
+          eq(messagesTable.role, 'assistant'),
+          eq(messagesTable.status, 'streaming'),
+        ),
+      )
       .run();
     this.db
       .update(toolCallsTable)
-      .set({ status: 'approved', startedAt: null })
-      .where(eq(toolCallsTable.status, 'running'))
+      .set({ status: 'approved', startedAt: null, completedAt: null })
+      .where(
+        and(
+          inArray(toolCallsTable.chatId, chatIds),
+          eq(toolCallsTable.status, 'running'),
+        ),
+      )
       .run();
   }
 
@@ -523,6 +566,14 @@ export class AgentRunner {
     } else {
       this.failRun(chatId, runId, 'AGENT_ERROR', message.slice(0, 4000));
     }
+  }
+
+  private chatCostLimitMessage(chatId: string): string | null {
+    const chat = this.getChat(chatId);
+    if (chat.maxCostUsd === null) return null;
+    const usage = computeChatUsage(this.db, chatId);
+    if (usage.costUsd < chat.maxCostUsd) return null;
+    return `Reached the chat cost limit of $${chat.maxCostUsd.toFixed(4)} (chat usage: $${usage.costUsd.toFixed(4)}).`;
   }
 
   private async runLoop(
@@ -559,6 +610,12 @@ export class AgentRunner {
 
       if (controller.signal.aborted) {
         this.pauseRun(chatId, runId, null, null);
+        return;
+      }
+
+      const chatCostLimit = this.chatCostLimitMessage(chatId);
+      if (chatCostLimit) {
+        this.failRun(chatId, runId, 'COST_LIMIT', chatCostLimit);
         return;
       }
 
@@ -610,6 +667,177 @@ export class AgentRunner {
       agentsInstructions: context.agentsInstructions,
       instructionsFile: context.instructionsFile,
     };
+  }
+
+  private buildManualSummaryTranscript(rows: MessageRow[], contextWindow: number): string {
+    const maxChars = Math.min(48_000, Math.max(6000, Math.floor(contextWindow * 1.5)));
+    const parts: string[] = [];
+    let total = 0;
+    for (const row of rows) {
+      let line = '';
+      if (row.role === 'user') {
+        line = `USER:\n${row.content}`;
+      } else if (row.role === 'assistant') {
+        const calls = parseJsonArray<ToolCall>(row.toolCallsJson)
+          .map((call) => `${call.name}(${JSON.stringify(call.arguments ?? {})})`)
+          .join(', ');
+        line = `ASSISTANT:\n${row.content}${calls ? `\nTool calls: ${calls}` : ''}`;
+      } else if (row.role === 'tool') {
+        line = `TOOL ${row.name ?? ''}:\n${row.content}`;
+      }
+      if (!line) continue;
+      if (line.length > 3000) line = `${line.slice(0, 3000)}\n… [truncated]`;
+      if (total + line.length > maxChars) break;
+      parts.push(line);
+      total += line.length;
+    }
+    return parts.join('\n\n');
+  }
+
+  async compactChat(chatId: string): Promise<ChatCompactResult> {
+    const chat = this.getChat(chatId);
+    if (this.activeRuns.has(chatId) || chat.status === 'queued' || chat.status === 'running') {
+      throw conflict('CHAT_COMPACT_BUSY', 'Stop the agent before compacting this conversation.');
+    }
+    if (chat.status === 'awaiting_approval') {
+      throw conflict(
+        'CHAT_COMPACT_APPROVAL_PENDING',
+        'Approve or deny the pending tool calls before compacting this conversation.',
+      );
+    }
+    if (chat.status === 'paused') {
+      throw conflict(
+        'CHAT_COMPACT_PAUSED',
+        'Resume or finish the paused run before compacting this conversation.',
+      );
+    }
+    if (this.compactingChats.has(chatId)) {
+      throw conflict('CHAT_COMPACT_BUSY', 'This conversation is already being compacted.');
+    }
+    const pendingTools = this.db
+      .select({ id: toolCallsTable.id, status: toolCallsTable.status })
+      .from(toolCallsTable)
+      .where(eq(toolCallsTable.chatId, chatId))
+      .all()
+      .filter((row) => ['pending', 'pending_approval', 'approved', 'running'].includes(row.status));
+    if (pendingTools.length > 0) {
+      throw conflict(
+        'CHAT_COMPACT_APPROVAL_PENDING',
+        'Finish the pending tool calls before compacting this conversation.',
+      );
+    }
+
+    const project = chat.projectId ? this.projects.get(chat.projectId) : null;
+    const settings = getSettings(this.db);
+    const resolved = this.models.resolveForChat(chat.modelId, project?.defaultModelId ?? null);
+    const rows = rowsAfterSummary(this.allMessages(chatId), chat.summaryThroughMessageId);
+    const transcript = this.buildManualSummaryTranscript(rows, resolved.model.contextWindow);
+    if (rows.length === 0 || !transcript) {
+      throw badRequest('CHAT_COMPACT_EMPTY', 'There are no messages to compact.');
+    }
+
+    const candidate: Candidate = {
+      model: resolved.model,
+      runtime: resolved.runtime,
+      secrets: resolved.secrets,
+      isFallback: false,
+    };
+    const summaryMessages: ProviderMessage[] = [
+      { role: 'system', content: buildSummaryPrompt(chat.summary) },
+      { role: 'user', content: transcript },
+    ];
+    const request: ProviderStreamRequest = {
+      model: candidate.model.modelId,
+      messages: summaryMessages,
+      temperature: 0.2,
+      topP: 1,
+      maxOutputTokens: Math.min(2048, candidate.model.maxOutputTokens),
+      reasoningEffort: null,
+      stream: false,
+      timeoutMs: candidate.model.timeoutMs,
+    };
+
+    this.compactingChats.add(chatId);
+    try {
+      const startedAt = Date.now();
+      let firstTokenAt: number | null = null;
+      let text = '';
+      let usage: UsageInfo | null = null;
+      try {
+        for await (const event of streamProvider(candidate.runtime, request, {
+          maxRetries: candidate.model.maxRetries,
+          autoRetry: settings.autoRetry,
+        })) {
+          if (event.type === 'text') {
+            if (firstTokenAt === null) firstTokenAt = Date.now();
+            text += event.delta;
+          } else if (event.type === 'usage') {
+            usage = event.usage;
+          }
+        }
+      } catch (error) {
+        const providerError =
+          error instanceof ProviderError
+            ? error
+            : normalizeProviderError(error, 'Summary request');
+        const code = clientProviderCode(providerError.code);
+        const message = redactWithSecrets(providerError.message, candidate.secrets);
+        throw new ApiError(502, code, message);
+      }
+      const summary = normalizeSummary(text);
+      if (!summary) {
+        throw new ApiError(502, 'SUMMARY_EMPTY', 'The provider returned an empty summary.');
+      }
+      const completedAt = Date.now();
+      const inputTokens =
+        usage?.inputTokens ?? estimateProviderInputTokens(summaryMessages, '');
+      const outputTokens = usage?.outputTokens ?? estimateTokens(summary);
+      const estimated = !usage;
+      const costUsd = this.costFor(candidate.model, inputTokens, outputTokens);
+      this.insertUsageRecord({
+        chatId,
+        projectId: chat.projectId,
+        agentRunId: null,
+        candidate,
+        inputTokens,
+        outputTokens,
+        cachedTokens: usage?.cachedTokens ?? 0,
+        costUsd,
+        estimated,
+        durationMs: completedAt - startedAt,
+        ttftMs: firstTokenAt !== null ? firstTokenAt - startedAt : null,
+        generationMs: firstTokenAt !== null ? completedAt - firstTokenAt : null,
+        tokensPerSec:
+          firstTokenAt !== null && completedAt > firstTokenAt
+            ? outputTokens / ((completedAt - firstTokenAt) / 1000)
+            : null,
+        status: 'success',
+        errorCode: null,
+        createdAt: completedAt,
+      });
+      const summaryThroughMessageId = rows[rows.length - 1]!.id;
+      this.db
+        .update(chatsTable)
+        .set({ summary, summaryThroughMessageId, updatedAt: completedAt })
+        .where(eq(chatsTable.id, chatId))
+        .run();
+      const result: ChatCompactResult = {
+        summary,
+        summaryThroughMessageId,
+        compactedMessages: rows.length,
+        updatedAt: completedAt,
+      };
+      this.events.publish(chatId, {
+        type: 'chat.compacted',
+        summary,
+        summaryThroughMessageId,
+        compactedMessages: rows.length,
+        updatedAt: completedAt,
+      });
+      return result;
+    } finally {
+      this.compactingChats.delete(chatId);
+    }
   }
 
   private async summarizeOlderMessages(input: {
@@ -1099,7 +1327,7 @@ export class AgentRunner {
   private insertUsageRecord(input: {
     chatId: string;
     projectId: string | null;
-    agentRunId: string;
+    agentRunId: string | null;
     candidate: Candidate;
     inputTokens: number;
     outputTokens: number;
@@ -1631,6 +1859,9 @@ export class AgentRunner {
           label,
           createdAt: now,
           restoredAt: null,
+          kind: 'changes',
+          fileCount: null,
+          totalBytes: null,
         })
         .run();
       const checkpointRow = this.db
@@ -1638,6 +1869,11 @@ export class AgentRunner {
         .from(checkpointsTable)
         .where(eq(checkpointsTable.id, checkpointId))
         .get()!;
+      const checkpointRawKind = checkpointRow.kind;
+      const checkpointKind =
+        checkpointRawKind === 'snapshot' || checkpointRawKind === 'changes'
+          ? checkpointRawKind
+          : null;
       const checkpointDto: CheckpointDto = {
         id: checkpointRow.id,
         projectId: checkpointRow.projectId,
@@ -1646,6 +1882,9 @@ export class AgentRunner {
         label: checkpointRow.label,
         createdAt: checkpointRow.createdAt,
         restoredAt: checkpointRow.restoredAt,
+        kind: checkpointKind,
+        fileCount: checkpointRow.fileCount,
+        totalBytes: checkpointRow.totalBytes,
       };
       this.events.publish(chatId, { type: 'checkpoint.created', checkpoint: checkpointDto });
     }

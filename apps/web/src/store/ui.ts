@@ -22,6 +22,7 @@ interface UiState {
   showIgnoredFiles: boolean;
   mobileSidebarOpen: boolean;
   mobileRightOpen: boolean;
+  searchFocusNonce: number;
   setSidebarVisible: (visible: boolean) => void;
   setRightVisible: (visible: boolean) => void;
   setBottomVisible: (visible: boolean) => void;
@@ -38,6 +39,7 @@ interface UiState {
   setShowIgnoredFiles: (show: boolean) => void;
   setMobileSidebarOpen: (open: boolean) => void;
   setMobileRightOpen: (open: boolean) => void;
+  focusSearch: () => void;
   resetLayout: () => void;
 }
 
@@ -62,6 +64,7 @@ export const useUiStore = create<UiState>()(
       activeChatId: null,
       mobileSidebarOpen: false,
       mobileRightOpen: false,
+      searchFocusNonce: 0,
       setSidebarVisible: (sidebarVisible) => set({ sidebarVisible }),
       setRightVisible: (rightVisible) => set({ rightVisible }),
       setBottomVisible: (bottomVisible) => set({ bottomVisible }),
@@ -78,6 +81,8 @@ export const useUiStore = create<UiState>()(
       setShowIgnoredFiles: (showIgnoredFiles) => set({ showIgnoredFiles }),
       setMobileSidebarOpen: (mobileSidebarOpen) => set({ mobileSidebarOpen }),
       setMobileRightOpen: (mobileRightOpen) => set({ mobileRightOpen }),
+      focusSearch: () =>
+        set((state) => ({ searchFocusNonce: state.searchFocusNonce + 1 })),
       resetLayout: () => set({ ...LAYOUT_DEFAULTS }),
     }),
     {

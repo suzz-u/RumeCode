@@ -71,8 +71,23 @@ export function BottomPanel() {
   const [clearNonces, setClearNonces] = React.useState<Record<string, number>>({});
   const [closeTerminalId, setCloseTerminalId] = React.useState<string | null>(null);
   const nextIndexRef = React.useRef(1);
+  const terminalClosersRef = React.useRef<Record<string, () => void>>({});
+
+  const registerTerminalClose = React.useCallback(
+    (terminalId: string, close: () => void) => {
+      terminalClosersRef.current[terminalId] = close;
+      return () => {
+        if (terminalClosersRef.current[terminalId] === close) {
+          delete terminalClosersRef.current[terminalId];
+        }
+      };
+    },
+    [],
+  );
 
   React.useEffect(() => {
+    for (const close of Object.values(terminalClosersRef.current)) close();
+    terminalClosersRef.current = {};
     setTerminals([]);
     setActiveTerminalId(null);
     setClearNonces({});
@@ -109,6 +124,9 @@ export function BottomPanel() {
   };
 
   const removeTerminal = (id: string) => {
+    const close = terminalClosersRef.current[id];
+    if (close) close();
+    delete terminalClosersRef.current[id];
     setTerminals((current) => current.filter((terminal) => terminal.id !== id));
     setActiveTerminalId((current) => {
       if (current !== id) return current;
@@ -311,6 +329,7 @@ export function BottomPanel() {
                         projectId={projectId}
                         active={terminal.id === activeTerminalId && bottomTab === 'terminal'}
                         clearSignal={clearNonces[terminal.id] ?? 0}
+                        registerClose={(close) => registerTerminalClose(terminal.id, close)}
                       />
                     ) : null}
                   </div>

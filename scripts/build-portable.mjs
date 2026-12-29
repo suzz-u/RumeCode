@@ -224,6 +224,17 @@ async function main() {
     }
   }
 
+  const monacoPrepareScript = path.join(root, 'apps', 'web', 'scripts', 'prepare-monaco.mjs');
+  if (fsSync.existsSync(monacoPrepareScript)) {
+    const prepared = spawnSync(process.execPath, [monacoPrepareScript], {
+      cwd: path.join(root, 'apps', 'web'),
+      stdio: 'inherit',
+    });
+    if (prepared.error || prepared.status !== 0) {
+      throw new Error('Failed to prepare local Monaco editor assets for the portable build.');
+    }
+  }
+
   for (const entry of ROOT_ENTRIES) {
     const source = path.join(root, entry);
     if (!fsSync.existsSync(source)) continue;

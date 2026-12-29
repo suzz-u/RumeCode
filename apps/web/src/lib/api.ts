@@ -1,14 +1,28 @@
 import type {
+  AuthSessionDto,
   AuthUserDto,
   ChatAttachment,
+  ChatCompactResult,
   ChatDetailsDto,
   ChatSummaryDto,
   CheckpointDto,
+  CheckpointPreviewDto,
+  CheckpointRestoreDto,
   GitBranchDto,
   GitCommitDto,
+  GitCommitMessageDto,
+  GitPullResultDto,
+  GitPushResultDto,
   GitStatusDto,
   ModelWithProvider,
+  MonthlyUsageDto,
+  PermissionMap,
   ProjectDto,
+  ProjectIgnoreFileDto,
+  ProjectIgnoreFilePath,
+  ProjectInstructionFileDto,
+  ProjectInstructionFilePath,
+  ProjectPermissionsDto,
   ProviderModelInfo,
   ProviderQuotaInfo,
   ProviderSummary,
@@ -135,10 +149,8 @@ export interface InspectDependenciesResponse {
   notes: string[];
 }
 
-export interface CheckpointRestoreResponse {
-  restoredFiles: number;
-  conflicts: Array<{ path: string; reason: string }>;
-}
+export type CheckpointRestoreResponse = CheckpointRestoreDto;
+export type CheckpointPreviewResponse = CheckpointPreviewDto;
 
 export interface ProviderLimitsResponse {
   available: boolean;
@@ -239,6 +251,23 @@ export const api = {
   login: (username: string, password: string) =>
     jsonRequest<{ user: AuthUserDto }>('/api/auth/login', 'POST', { username, password }),
   logout: () => jsonRequest<{ ok: boolean }>('/api/auth/logout', 'POST'),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    jsonRequest<{ ok: boolean }>('/api/auth/password', 'POST', {
+      currentPassword,
+      newPassword,
+    }),
+  revokeOtherSessions: () =>
+    jsonRequest<{ ok: boolean; revoked: number }>(
+      '/api/auth/sessions/revoke-others',
+      'POST',
+      {},
+    ),
+  listAuthSessions: () => request<{ sessions: AuthSessionDto[] }>('/api/auth/sessions'),
+  revokeAuthSession: (id: string) =>
+    jsonRequest<{ ok: boolean }>(
+      `/api/auth/sessions/${encodeURIComponent(id)}`,
+      'DELETE',
+    ),
   getMe: () =>
     request<{ needsSetup: boolean; user: AuthUserDto | null }>('/api/auth/me'),
 
@@ -301,6 +330,42 @@ export const api = {
     jsonRequest<{ project: ProjectDto }>(`/api/projects/${encodeURIComponent(id)}/favorite`, 'POST', {
       favorite,
     }),
+  getProjectPermissions: (id: string) =>
+    request<{ permissions: ProjectPermissionsDto }>(
+      `/api/projects/${encodeURIComponent(id)}/permissions`,
+    ),
+  updateProjectPermissions: (id: string, permissions: Partial<PermissionMap>) =>
+    jsonRequest<{ permissions: ProjectPermissionsDto }>(
+      `/api/projects/${encodeURIComponent(id)}/permissions`,
+      'PUT',
+      { permissions },
+    ),
+  getIgnoreFiles: (id: string) =>
+    request<{ files: ProjectIgnoreFileDto[] }>(
+      `/api/projects/${encodeURIComponent(id)}/ignore-files`,
+    ),
+  updateIgnoreFile: (
+    id: string,
+    payload: { path: ProjectIgnoreFilePath; content: string },
+  ) =>
+    jsonRequest<{ file: ProjectIgnoreFileDto }>(
+      `/api/projects/${encodeURIComponent(id)}/ignore-files`,
+      'PUT',
+      payload,
+    ),
+  getInstructionFiles: (id: string) =>
+    request<{ files: ProjectInstructionFileDto[] }>(
+      `/api/projects/${encodeURIComponent(id)}/instruction-files`,
+    ),
+  updateInstructionFile: (
+    id: string,
+    payload: { path: ProjectInstructionFilePath; content: string },
+  ) =>
+    jsonRequest<{ file: ProjectInstructionFileDto }>(
+      `/api/projects/${encodeURIComponent(id)}/instruction-files`,
+      'PUT',
+      payload,
+    ),
   exportProjectZip: (id: string) =>
     request<Blob>(`/api/projects/${encodeURIComponent(id)}/export-zip`, {}, true),
   tree: (
@@ -397,7 +462,28 @@ export const api = {
       'POST',
       { message },
     ),
-  gitBranch: (id: string, payload: { action: 'list' | 'create' | 'switch'; name?: string }) =>
+  generateCommitMessage: (id: string) =>
+    jsonRequest<GitCommitMessageDto>(
+      `/api/projects/${encodeURIComponent(id)}/git/commit-message`,
+      'POST',
+      {},
+    ),
+  gitPush: (id: string) =>
+    jsonRequest<GitPushResultDto>(
+      `/api/projects/${encodeURIComponent(id)}/git/push`,
+      'POST',
+      {},
+    ),
+  gitPull: (id: string) =>
+    jsonRequest<GitPullResultDto>(
+      `/api/projects/${encodeURIComponent(id)}/git/pull`,
+      'POST',
+      {},
+    ),
+  gitBranch: (
+    id: string,
+    payload: { action: 'list' | 'create' | 'switch' | 'delete'; name?: string },
+  ) =>
     jsonRequest<{ branch?: string; branches?: GitBranchDto[] }>(
       `/api/projects/${encodeURIComponent(id)}/git/branch`,
       'POST',
@@ -411,11 +497,15 @@ export const api = {
       'POST',
       label ? { label } : {},
     ),
-  restoreCheckpoint: (id: string, checkpointId: string) =>
+  restoreCheckpoint: (id: string, checkpointId: string, paths?: string[]) =>
     jsonRequest<CheckpointRestoreResponse>(
       `/api/projects/${encodeURIComponent(id)}/checkpoints/${encodeURIComponent(checkpointId)}/restore`,
       'POST',
-      {},
+      paths === undefined ? {} : { paths },
+    ),
+  previewCheckpoint: (id: string, checkpointId: string) =>
+    request<CheckpointPreviewResponse>(
+      `/api/projects/${encodeURIComponent(id)}/checkpoints/${encodeURIComponent(checkpointId)}/preview`,
     ),
 
   listChats: (
@@ -455,6 +545,8 @@ export const api = {
     jsonRequest<{ ok: boolean }>(`/api/chats/${encodeURIComponent(id)}/resume`, 'POST', {}),
   regenerateChat: (id: string) =>
     jsonRequest<{ runId: string }>(`/api/chats/${encodeURIComponent(id)}/regenerate`, 'POST', {}),
+  compactChat: (id: string) =>
+    jsonRequest<ChatCompactResult>(`/api/chats/${encodeURIComponent(id)}/compact`, 'POST', {}),
   approveToolCall: (id: string, toolCallId: string, decision: 'approve' | 'deny') =>
     jsonRequest<unknown>(
       `/api/chats/${encodeURIComponent(id)}/approvals/${encodeURIComponent(toolCallId)}`,
@@ -471,21 +563,41 @@ export const api = {
   usageDashboard: (
     range: UsageRange,
     filters: { projectId?: string; providerId?: string; modelId?: string } = {},
-  ) => request<UsageDashboardDto>(`/api/usage${queryString({ range, ...filters })}`),
+    offset = 0,
+  ) =>
+    request<UsageDashboardDto>(
+      `/api/usage${queryString({
+        range,
+        offset: offset > 0 ? offset : undefined,
+        ...filters,
+      })}`,
+    ),
+  usageMonthly: () => request<MonthlyUsageDto>('/api/usage/monthly'),
   exportUsage: (
     range: UsageRange,
     format: 'csv' | 'json',
     filters: { projectId?: string; providerId?: string; modelId?: string } = {},
-  ) => request<Blob>(`/api/usage/export${queryString({ range, format, ...filters })}`, {}, true),
+    offset = 0,
+  ) =>
+    request<Blob>(
+      `/api/usage/export${queryString({
+        range,
+        format,
+        offset: offset > 0 ? offset : undefined,
+        ...filters,
+      })}`,
+      {},
+      true,
+    ),
 };
 
 export function eventStreamUrl(chatId: string): string {
   return `/api/chats/${encodeURIComponent(chatId)}/events`;
 }
 
-export function terminalWebSocketUrl(projectId: string, cwd?: string): string {
+export function terminalWebSocketUrl(projectId: string, terminalId: string, since = 0): string {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${protocol}//${window.location.host}/ws/terminal${queryString({ projectId, cwd })}`;
+  return `${protocol}//${window.location.host}/ws/terminal${queryString({ projectId, terminalId, since })}`;
 }
 
 export function triggerBlobDownload(blob: Blob, filename: string): void {

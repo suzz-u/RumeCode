@@ -4,9 +4,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "NODE_ENV=development node server.mjs",
-    "build": "next build",
-    "start": "NODE_ENV=production node server.mjs",
+    "prepare:monaco": "node scripts/prepare-monaco.mjs",
+    "dev": "node scripts/prepare-monaco.mjs && NODE_ENV=development node server.mjs",
+    "build": "node scripts/prepare-monaco.mjs && next build",
+    "start": "node scripts/prepare-monaco.mjs && NODE_ENV=production node server.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {

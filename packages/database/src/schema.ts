@@ -119,6 +119,7 @@ export const chats = sqliteTable(
     title: text('title').notNull(),
     mode: text('mode').notNull().default('ask'),
     modelId: text('model_id').references(() => models.id, { onDelete: 'set null' }),
+    maxCostUsd: real('max_cost_usd'),
     pinned: integer('pinned', { mode: 'boolean' }).notNull().default(false),
     parentId: text('parent_id'),
     summary: text('summary'),
@@ -290,6 +291,9 @@ export const checkpoints = sqliteTable(
     label: text('label').notNull(),
     createdAt: integer('created_at').notNull(),
     restoredAt: integer('restored_at'),
+    kind: text('kind'),
+    fileCount: integer('file_count'),
+    totalBytes: integer('total_bytes'),
   },
   (table) => [
     index('checkpoints_project_created_idx').on(table.projectId, table.createdAt),

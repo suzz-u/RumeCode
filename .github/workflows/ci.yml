@@ -43,6 +43,9 @@ jobs:
           node scripts/build-portable.mjs --out /tmp/rumecode-portable-check --no-archives
           test -f /tmp/rumecode-portable-check/rumecode-portable/portable.json
           test -f /tmp/rumecode-portable-check/rumecode-portable/app/package.json
+          test -f /tmp/rumecode-portable-check/rumecode-portable/app/apps/web/public/monaco/vs/loader.js
+          test -f /tmp/rumecode-portable-check/rumecode-portable/app/apps/web/public/monaco/vs/editor/editor.main.js
+          test -n "$(find /tmp/rumecode-portable-check/rumecode-portable/app/apps/web/public/monaco/vs -name '*worker*.js' -print -quit)"
       - name: Typecheck
         run: pnpm typecheck
       - name: Lint
@@ -51,6 +54,14 @@ jobs:
         run: pnpm test
       - name: Build
         run: pnpm build
+      - name: Check local Monaco assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f apps/web/public/monaco/vs/loader.js
+          test -f apps/web/public/monaco/vs/editor/editor.main.js
+          test -f apps/web/public/monaco/vs/editor/editor.main.css
+          test -n "$(find apps/web/public/monaco/vs -name '*worker*.js' -print -quit)"
 
   docker-smoke:
     name: Docker Compose smoke test
@@ -83,6 +94,8 @@ jobs:
         run: |
           set -euo pipefail
           curl -fsS http://127.0.0.1:18080/ > /dev/null
+          curl -fsS http://127.0.0.1:18080/monaco/vs/loader.js > /dev/null
+          curl -fsS http://127.0.0.1:18080/monaco/vs/editor/editor.main.js > /dev/null
           docker compose exec -T api node -e "fetch('http://127.0.0.1:18081/health').then(async (r) => { if (!r.ok) process.exit(1); console.log(await r.text()); }).catch(() => process.exit(1))"
           docker compose exec -T runner node -e "fetch('http://127.0.0.1:18082/health').then(async (r) => { if (!r.ok) process.exit(1); console.log(await r.text()); }).catch(() => process.exit(1))"
       - name: Show container logs on failure

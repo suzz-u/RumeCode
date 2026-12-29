@@ -87,7 +87,7 @@ function last4(value: string): string | null {
   return trimmed.length >= 4 ? trimmed.slice(-4) : null;
 }
 
-function mapProviderError(error: ProviderError): {
+export function mapProviderError(error: ProviderError): {
   code: string;
   message: string;
   details: string | null;

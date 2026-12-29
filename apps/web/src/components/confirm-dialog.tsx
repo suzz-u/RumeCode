@@ -20,15 +20,17 @@ export function ConfirmDialog({
   confirmLabel,
   cancelLabel,
   destructive = false,
+  confirmDisabled = false,
   onConfirm,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
-  description?: string;
+  description?: React.ReactNode;
   confirmLabel: string;
   cancelLabel: string;
   destructive?: boolean;
+  confirmDisabled?: boolean;
   onConfirm: () => Promise<void> | void;
 }) {
   const [busy, setBusy] = React.useState(false);
@@ -55,7 +57,7 @@ export function ConfirmDialog({
           <Button
             variant={destructive ? 'destructive' : 'default'}
             onClick={() => void confirm()}
-            disabled={busy}
+            disabled={busy || confirmDisabled}
           >
             {busy ? <Loader2 className="animate-spin" /> : null}
             {confirmLabel}

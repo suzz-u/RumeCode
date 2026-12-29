@@ -5,6 +5,7 @@ import type { RunnerClient } from './lib/runner-client';
 import { AgentRunner } from './services/agent-runner';
 import { AuthService } from './services/auth';
 import { ChatService } from './services/chats';
+import { CommitMessageService } from './services/commit-message';
 import { ModelService } from './services/models';
 import { ProjectService } from './services/projects';
 import { ProviderService } from './services/providers';
@@ -28,6 +29,7 @@ export interface AppContext {
   tools: ToolExecutor;
   agent: AgentRunner;
   chats: ChatService;
+  commitMessage: CommitMessageService;
   setup: SetupService;
   updates: UpdateService;
 }
@@ -47,6 +49,7 @@ export function buildAppContext(input: {
   const usage = new UsageService(input.db);
   const tools = new ToolExecutor(input.db, input.runner, input.events);
   const agent = new AgentRunner(input.db, models, projects, tools, input.events);
+  const commitMessage = new CommitMessageService(input.db, models, projects, input.runner);
   const chats = new ChatService(
     input.db,
     models,
@@ -72,6 +75,7 @@ export function buildAppContext(input: {
     tools,
     agent,
     chats,
+    commitMessage,
     setup,
     updates,
   };
