@@ -294,7 +294,7 @@ export class RunnerClient {
     return this.requestJson(`/projects/${encodeURIComponent(projectId)}/import-zip`, {
       method: 'POST',
       headers: { 'content-type': 'application/zip' },
-      body: buffer,
+      body: new Uint8Array(buffer),
       timeoutMs: 2 * 60 * 1000,
     });
   }
@@ -380,7 +380,7 @@ export class RunnerClient {
       {
         method: 'POST',
         headers: { 'content-type': 'application/octet-stream' },
-        body: data,
+        body: new Uint8Array(data),
         timeoutMs: 120_000,
       },
     );

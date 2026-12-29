@@ -203,6 +203,8 @@
   "chat.emptyTitle": "What are you working on?",
   "chat.emptyBody": "Choose a project to let RumeCode read and edit code, run tests, and open a terminal. Or stay in a chat for questions about code you paste.",
   "chat.noProject": "No project",
+  "chat.project": "Project",
+  "chat.noMessages": "No messages yet",
   "chat.selectProject": "Select project",
   "chat.openProject": "Open project",
   "chat.thinking": "Working",

@@ -203,6 +203,8 @@
   "chat.emptyTitle": "何を作りますか？",
   "chat.emptyBody": "プロジェクトを選ぶと、コードの読み書き、テスト実行、ターミナル操作をAIに依頼できます。プロジェクトなしでも、貼り付けたコードについて質問できます。",
   "chat.noProject": "プロジェクトなし",
+  "chat.project": "プロジェクト",
+  "chat.noMessages": "メッセージはまだありません",
   "chat.selectProject": "プロジェクトを選択",
   "chat.openProject": "プロジェクトを開く",
   "chat.thinking": "作業中",

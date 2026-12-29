@@ -3,6 +3,7 @@ import {
   createId,
   estimateTokens,
   parseJsonArray,
+  permissionsFromSettings,
   type AgentMode,
   type ChatCompactResult,
   type ChatStatus,
@@ -26,7 +27,6 @@ import {
 } from '@rumecode/agent';
 import {
   evaluateToolPermission,
-  permissionsFromSettings,
   restrictPolicy,
 } from '@rumecode/permissions';
 import {
