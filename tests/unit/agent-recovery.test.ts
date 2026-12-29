@@ -449,12 +449,13 @@ describe('agent run recovery after API restart', () => {
       argumentsJson: JSON.stringify({ path: 'pending.txt' }),
       startedAt: 1003,
     });
+    const resumeBase = Date.now();
     insertRun(db, {
       id: 'run-resume',
       chatId: 'chat-resume',
       status: 'running',
-      startedAt: 1000,
-      segmentStartedAt: 1000,
+      startedAt: resumeBase - 1000,
+      segmentStartedAt: resumeBase - 500,
     });
 
     const execute = vi.fn().mockResolvedValue({

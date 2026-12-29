@@ -165,5 +165,9 @@ export function parseRetryAfter(value: string | null): number | null {
 }
 
 export function firstNonEmpty<T>(...values: (T | null | undefined)[]): T | undefined {
-  return values.find((value): value is T => value !== null && value !== undefined);
+  return values.find((value): value is T => {
+    if (value === null || value === undefined) return false;
+    if (typeof value === 'string' && value.length === 0) return false;
+    return true;
+  });
 }
