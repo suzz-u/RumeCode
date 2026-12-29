@@ -4,6 +4,8 @@ on:
   push:
     tags:
       - 'v*'
+    branches:
+      - release
 
 permissions:
   contents: write
@@ -23,15 +25,29 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Check that the tag matches package.json
+      - name: Resolve release tag
+        id: release
         shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           VERSION=$(node -p "require('./package.json').version")
-          if [ "${GITHUB_REF_NAME}" != "v${VERSION}" ]; then
-            echo "Tag ${GITHUB_REF_NAME} does not match package.json version v${VERSION}." >&2
+          EXPECTED="v${VERSION}"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            if [ "${GITHUB_REF_NAME}" != "${EXPECTED}" ]; then
+              echo "Tag ${GITHUB_REF_NAME} does not match package.json version ${EXPECTED}." >&2
+              exit 1
+            fi
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="${EXPECTED}"
+          fi
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            echo "Release ${TAG} already exists." >&2
             exit 1
           fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
       - name: Install dependencies
         run: pnpm install --no-frozen-lockfile
       - name: Build Web UI
@@ -59,9 +75,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gh release create "${GITHUB_REF_NAME}" \
-            "dist/portable/rumecode-portable.tar.gz" \
-            "dist/portable/rumecode-portable.zip" \
-            "dist/portable/SHA256SUMS.txt" \
-            --title "RumeCode ${GITHUB_REF_NAME}" \
+          TAG="${{ steps.release.outputs.tag }}"
+          ARGS=(
+            "${TAG}"
+            "dist/portable/rumecode-portable.tar.gz"
+            "dist/portable/rumecode-portable.zip"
+            "dist/portable/SHA256SUMS.txt"
+            --title "RumeCode ${TAG}"
             --generate-notes
+          )
+          if [ "${GITHUB_REF_TYPE}" != "tag" ]; then
+            ARGS+=(--target "${GITHUB_SHA}")
+          fi
+          gh release create "${ARGS[@]}"

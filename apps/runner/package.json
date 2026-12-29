@@ -23,7 +23,7 @@
     "ws": "^8.18.0"
   },
   "devDependencies": {
-    "@types/adm-zip": "^0.5.16",
+    "@types/adm-zip": "^0.5.8",
     "@types/ws": "^8.5.14"
   }
 }
