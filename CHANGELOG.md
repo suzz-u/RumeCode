@@ -33,14 +33,17 @@ project adheres to [Semantic Versioning](https://semver.org/).
   English and Japanese, with locale-aware number/date formatting, AI response language
   selection, multilingual setup wizard language cards and partial translations that
   fall back to English for untranslated keys.
-- Automatic update notification banner at startup when GitHub Releases has a newer
-  version, dismissible per version with a link to Settings → About.
-- One-click in-app updates for the portable edition: Settings → About checks the
-  release and installs it with `POST /api/updates/apply`; the launcher restarts all
+- Automatic update notification banner at startup (and periodically) when GitHub
+  Releases has a newer version, dismissible per version with a release notes link,
+  and an "Update now" button for the portable edition.
+- One-click in-app updates for the portable edition: Settings → About and the update
+  banner install the release with `POST /api/updates/apply`; the launcher restarts all
   services automatically after the update and the page reloads when the API is back.
-  Docker and source editions show their update commands.
+  Docker and source editions show their update commands, and updater errors show the
+  actual reason.
 - Setup wizard improvements: all four languages, mismatch/more localized errors,
-  AI response language options for every locale and clearer progress.
+  AI response language options for every locale, automatic sign-in after setup and an
+  optional "create your first project" step that opens it immediately.
 - Tests for prompt template storage/validation, new request schemas, update apply
   errors and locale helpers.
 - Restricted license notice in the About dialog linking to the repository `LICENSE`.

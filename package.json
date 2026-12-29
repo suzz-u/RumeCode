@@ -3,7 +3,7 @@
   "version": "0.1.0-alpha",
   "private": true,
   "description": "Your self-hosted, open-source AI coding agent.",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "packageManager": "pnpm@12.30.1",
   "engines": {
     "node": ">=22.12.0",

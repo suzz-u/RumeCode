@@ -71,12 +71,14 @@ Project workspace (/workspace/<projectId>)
   - `usage` — usage records, dashboard aggregation in the configured timezone,
     breakdowns, CSV/JSON export and model cost calculation.
   - `updates` — GitHub Releases update check for the latest release of
-    `RUMECODE_UPDATE_REPOSITORY`, with an in-memory cache, timeouts, rate-limited route
-    and no download or installation side effects.
+    `RUMECODE_UPDATE_REPOSITORY`, with an in-memory cache, timeouts and rate-limited
+    routes; the portable-only apply route runs the packaged updater and schedules a
+    launcher restart, while Docker and source installs return update instructions.
+  - `prompt-templates` — saved prompt templates stored in the `prompt_templates` table.
   - `setup` — atomic first-run transaction (admin, optional provider and model,
     settings).
-- Routes are grouped into `public`, `providers`, `projects`, `chats` and `system`, plus
-  an authenticated WebSocket proxy for terminals.
+- Routes are grouped into `public`, `providers`, `projects`, `prompt-templates`, `chats`
+  and `system`, plus an authenticated WebSocket proxy for terminals.
 - `ChatEventBus` is an in-memory event bus with a bounded replay ring per chat. SSE
   clients reconnect with `Last-Event-ID` (or `?lastEventId=`) to replay missed events.
 

@@ -7,13 +7,13 @@ project is built and tested.
 ## Current verification status
 
 - **Source implementation:** written in this workspace.
-- **Build / typecheck / lint / tests:** verified by GitHub Actions CI for commit
-  `9ffe8c9` (`pnpm install`, portable script checks, `pnpm typecheck`, `pnpm lint`,
-  `pnpm test`, `pnpm build`, local Monaco asset check and the Docker Compose smoke test
-  all passed). They could not be run directly in this workspace because it has no shell.
-  Changes after `9ffe8c9` (documentation commit `b7e4530` and the feature batch in the
-  current working tree) have not been verified by CI in this workspace yet; CI
-  verification is required for them.
+- **Build / typecheck / lint / tests:** verified by GitHub Actions CI for commits
+  `9ffe8c9` and `91de5b1` (`pnpm install`, portable script checks, `pnpm typecheck`,
+  `pnpm lint`, `pnpm test`, `pnpm build`, local Monaco asset check and the Docker Compose
+  smoke test all passed). For `4de3bda` (the final feature/refinement commit),
+  `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm build`, the portable script checks,
+  the local Monaco asset check and the Docker Compose smoke test also all passed. These
+  commands could not be run directly in this workspace because it has no shell.
 - **Lockfile:** `pnpm-lock.yaml` has not been generated or committed yet. Dockerfiles
   and CI still use `pnpm install --no-frozen-lockfile`.
 - **Docker Compose:** the CI smoke test built the images and verified `/health`, the Web
@@ -234,13 +234,21 @@ project is built and tested.
 - [x] Git history "Restore from commit" dialog with changed-file list, before/after
       diff preview against the working file, binary-file message, deleted-file support
       and restore into the worktree (never commits)
-- [x] Startup update banner when GitHub Releases has a newer version, dismissible per
-      version, linking to Settings → About; Settings → About one-click portable update
-      with progress/error states, automatic restart polling and manual reload fallback
+- [x] Startup (and periodic) update banner when GitHub Releases has a newer version,
+      dismissible per version, with a release notes link and one-click "Update now" for
+      the portable edition; Settings → About one-click portable update with
+      progress/error states, detailed updater errors, automatic restart polling and
+      manual reload fallback
 - [x] Simplified Chinese and Korean interface support: locale labels in Settings and the
       setup wizard, four-language setup language cards, AI response language choices,
       localized provider/setup errors, Intl formatting for all locales and expanded
       Chinese/Korean message catalogs with English fallback
+- [x] Setup wizard completion flow: automatic sign-in after setup and an optional
+      "create your first project" form that creates the project, selects it and opens the
+      app immediately, while still allowing the user to skip and create one later
+- [x] Command palette theme toggle and update-check commands, loading skeleton for
+      pending chat/project lists, and a guard that keeps global shortcuts from firing
+      while any modal dialog is open
 - [x] File search panel replace: content search now has a replacement input and
       "Replace all" action that opens a 720px confirmation dialog with match/file counts
       and per-file before/after lines from the preview API. Confirming rewrites matched
@@ -482,13 +490,14 @@ project is built and tested.
   or older portable layouts may still require a manual `start.sh --update` /
   `start.cmd --update` and restart. The updater keeps `data/` and warns (rather than
   failing) when a release has no `SHA256SUMS.txt`.
-- New roadmap features in the current working tree (command palette, prompt templates,
-  agent run history, git restore from commit, provider model auto-detect/import,
-  Chinese/Korean catalogs, startup update banner, portable in-app update/restart and
-  setup wizard localization) plus the new unit tests
-  (`tests/unit/prompt-templates.test.ts`, `tests/unit/locales.test.ts`,
-  `tests/unit/updates-apply.test.ts`) have not been verified by CI or run in a browser
-  yet; the next step is to pass CI typecheck/lint/test/build and exercise the dialogs.
+- New roadmap features (command palette, prompt templates, agent run history, git
+  restore from commit, provider model auto-detect/import, Chinese/Korean catalogs,
+  startup update banner, portable in-app update/restart and setup wizard localization)
+  plus the new unit tests (`tests/unit/prompt-templates.test.ts`,
+  `tests/unit/locales.test.ts`, `tests/unit/updates-apply.test.ts`) passed the CI
+  typecheck/lint/test/build job. They have not been exercised in a browser or manually
+  end-to-end yet (in particular, the portable auto-update/restart flow and the live
+  updater dialog still need a manual check).
 - The Release workflow published its first real release (`v0.1.0-alpha`), but the
   portable updater's `--update` flow has not been tested end-to-end with two real GitHub
   releases yet.

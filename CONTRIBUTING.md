@@ -56,7 +56,7 @@ The Web UI is at `http://localhost:18080`. Only that port is published.
 | `packages/providers` | Provider adapters, SSE parsing, retries and quotas |
 | `packages/agent` | Prompts, context fitting, budget and loop detection |
 | `packages/security` | Encryption, hashing, redaction and path safety |
-| `packages/i18n` | English and Japanese message catalogs |
+| `packages/i18n` | English, Japanese, Simplified Chinese and Korean message catalogs |
 | `packages/ui` | Shared UI primitives |
 
 Workspace packages export TypeScript source directly through `exports: "./src/index.ts"`.
@@ -150,4 +150,5 @@ Notes for this alpha:
 - Bugs and feature requests: open a GitHub issue using the bug report template.
 - Security vulnerabilities: report privately as described in [SECURITY.md](SECURITY.md).
 
-By contributing, you agree that your contributions are licensed under the MIT License.
+By contributing, you agree that your contributions are licensed under the terms in
+[LICENSE](LICENSE).

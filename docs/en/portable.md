@@ -102,15 +102,24 @@ Set `RUMECODE_BWRAP_PATH` if `bwrap` is not at `/usr/bin/bwrap`.
 Open **Settings → About → App updates** and choose **Check for updates**. The API asks
 GitHub for the latest release of `RUMECODE_UPDATE_REPOSITORY` (default
 `suzz-u/RumeCode`), compares it with the current version, and shows the release link,
-notes and assets. The result is cached for 10 minutes. Nothing is downloaded or
-installed by the check.
+notes and assets. The result is cached for 10 minutes. RumeCode also checks in the
+background at startup and periodically, and shows a dismissible update banner with a
+release notes link when a newer version is available. Nothing is downloaded or
+installed by a check alone.
 
 `--check-update` performs the same check from the terminal and prints the portable
 archive links. It does not modify any files.
 
 ### Updating the portable release
 
-Stop RumeCode first (Ctrl+C in the launcher), then:
+In a packaged portable install, choose **Update now** in **Settings → About** or in the
+update banner. The app downloads the release archive, verifies it against
+`SHA256SUMS.txt` when present, replaces only the application files and restarts itself
+automatically; `data/` and settings are kept, and download, checksum or write failures
+show their reason. Docker and source installations are not replaced automatically and
+show the appropriate update commands instead.
+
+To update manually, stop RumeCode first (Ctrl+C in the launcher), then:
 
 ```bash
 ./start.sh --update          # Linux / macOS

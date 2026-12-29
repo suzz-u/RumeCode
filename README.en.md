@@ -29,10 +29,15 @@ your own machine or server.
 - **Chat experience** — streaming responses and reasoning, tool-call cards, approval
   prompts, tasks, attachments (images/text), `@file` / `@folder` / `@git` /
   `@terminal` / `@selection` mentions and slash commands.
+- **Workflow tools** — command palette (`Mod+K` / Ctrl+K), saved prompt templates,
+  apply chat code blocks to files, search-and-replace, restore files from Git commits,
+  provider model auto-detect and bulk import, agent run history and per-project
+  checkpoint restore.
 - **Security first** — Argon2id passwords, encrypted API keys and custom headers
   (AES-256-GCM), HTTP-only sessions, CSRF/origin checks, login rate limits and
   secret redaction in logs and errors.
-- **Localized UI** — English and Japanese, dark by default with light/system themes.
+- **Localized UI** — English, Japanese, Simplified Chinese and Korean, dark by default
+  with light/system themes.
 - **Usage dashboard** — tokens, estimated cost, success rate, latency, speed, TTFT,
   daily chart, per-model/provider/project breakdowns, recent requests and CSV/JSON
   export. An optional monthly cost budget shows the month's usage in the Usage dialog
@@ -236,4 +241,4 @@ Japanese documentation: [README.md](README.md), [docs/ja/setup.md](docs/ja/setup
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+RumeCode Restricted License — see [LICENSE](LICENSE).
