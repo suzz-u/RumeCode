@@ -12,7 +12,7 @@
   "scripts": {
     "dev": "pnpm --parallel -r --filter \"./apps/*\" dev",
     "build": "pnpm -r build",
-    "typecheck": "pnpm -r typecheck",
+    "typecheck": "pnpm -r --no-bail typecheck",
     "lint": "eslint .",
     "test": "vitest run",
     "test:unit": "vitest run",

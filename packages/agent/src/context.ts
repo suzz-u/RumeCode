@@ -140,7 +140,10 @@ export function providerMessageTokens(message: ProviderMessage): number {
     }
     return tokens;
   }
-  return estimateTokens(message.content) + estimateTokens(message.name) + 8;
+  if (message.role === 'tool') {
+    return estimateTokens(message.content) + estimateTokens(message.name) + 8;
+  }
+  return 8;
 }
 
 function groupMessages(messages: ProviderMessage[]): ProviderMessage[][] {
