@@ -100,7 +100,6 @@ export function TerminalView({
     let lastSeq = 0;
     let terminalGone = false;
     let fatalError = false;
-    let unregisterClose: (() => void) | undefined;
 
     setConnection('connecting');
     setErrorText(null);
@@ -137,7 +136,7 @@ export function TerminalView({
       }
     };
 
-    unregisterClose = registerClose?.(() => {
+    const unregisterClose = registerClose?.(() => {
       const socket = activeSocket;
       if (!socket || socket.readyState !== WebSocket.OPEN) return;
       try {
@@ -364,7 +363,6 @@ export function TerminalView({
       fitRef.current = null;
     };
     // The terminal session is bound to its terminal ID and project.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [terminalId, projectId]);
 
   React.useEffect(() => {
