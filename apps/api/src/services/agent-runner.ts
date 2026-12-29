@@ -581,7 +581,7 @@ export class AgentRunner {
     runId: string,
     controller: AbortController,
   ): Promise<void> {
-    let run = this.getRun(runId);
+    const run = this.getRun(runId);
     if (run.status === 'completed' || run.status === 'cancelled') return;
     this.updateRun(runId, {
       status: 'running',
@@ -1944,7 +1944,7 @@ export class AgentRunner {
         })
         .where(eq(toolCallsTable.id, row.id))
         .run();
-      let runningRow = this.db.select().from(toolCallsTable).where(eq(toolCallsTable.id, row.id)).get()!;
+      const runningRow = this.db.select().from(toolCallsTable).where(eq(toolCallsTable.id, row.id)).get()!;
       this.events.publish(chatId, { type: 'tool.updated', toolCall: mapToolCallRow(runningRow) });
 
       try {

@@ -514,15 +514,20 @@ export async function withCheckpointOperation<T>(
     checkpointId,
     relativePath,
   );
+  let result: T | undefined;
+  let failure: { error: unknown } | null = null;
   try {
-    return await operation();
-  } finally {
-    try {
-      await finishCheckpointOperation(workspaceRoot, projectId, checkpoint);
-    } catch (error) {
-      if (!isNodeError(error, 'ENOENT')) throw error;
-    }
+    result = await operation();
+  } catch (error) {
+    failure = { error };
   }
+  try {
+    await finishCheckpointOperation(workspaceRoot, projectId, checkpoint);
+  } catch (error) {
+    if (!isNodeError(error, 'ENOENT')) throw error;
+  }
+  if (failure) throw failure.error;
+  return result as T;
 }
 
 export async function withTwoPathCheckpoint<T>(
@@ -538,16 +543,21 @@ export async function withTwoPathCheckpoint<T>(
   const second = secondPath
     ? await beginCheckpointOperation(workspaceRoot, projectId, checkpointId, secondPath)
     : null;
+  let result: T | undefined;
+  let failure: { error: unknown } | null = null;
   try {
-    return await operation();
-  } finally {
-    try {
-      await finishCheckpointOperation(workspaceRoot, projectId, first);
-      if (second) await finishCheckpointOperation(workspaceRoot, projectId, second);
-    } catch (error) {
-      if (!isNodeError(error, 'ENOENT')) throw error;
-    }
+    result = await operation();
+  } catch (error) {
+    failure = { error };
   }
+  try {
+    await finishCheckpointOperation(workspaceRoot, projectId, first);
+    if (second) await finishCheckpointOperation(workspaceRoot, projectId, second);
+  } catch (error) {
+    if (!isNodeError(error, 'ENOENT')) throw error;
+  }
+  if (failure) throw failure.error;
+  return result as T;
 }
 
 function statesMatch(current: PathState, expected: PathState): boolean {

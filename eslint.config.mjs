@@ -7,6 +7,7 @@ export default tseslint.config(
       '**/node_modules/**',
       '**/.next/**',
       '**/dist/**',
+      'apps/web/public/monaco/**',
       '**/coverage/**',
       '**/playwright-report/**',
       '**/test-results/**',
