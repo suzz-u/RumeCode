@@ -119,8 +119,8 @@ until you run an update command.
 Update checks read the public GitHub repository configured by
 `RUMECODE_UPDATE_REPOSITORY` (default `suzz-u/RumeCode`); forks should set it to their
 own `owner/name`. Maintainers publish the portable archives and `SHA256SUMS.txt` by
-pushing a tag that matches the package version (for example `v0.1.0-alpha`), which runs
-the Release workflow.
+pushing a tag that matches the package version (for example `v0.1.0-alpha`) or by pushing
+the `release` branch, which runs the Release workflow.
 
 ## Local development
 

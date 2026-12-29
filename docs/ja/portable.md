@@ -155,8 +155,8 @@ docker compose up -d --build
 - 起動時のバックグラウンド確認を止めるには `RUMECODE_PORTABLE_DISABLE_UPDATE_CHECK=1` または
   `--no-update-check` を使います。
 - メンテナーは `package.json` のバージョンに `v` を付けたタグ（例: `v0.1.0-alpha`）を push
-  するとリリースできます。Release ワークフローが Web UI をビルドし、
-  `node scripts/build-portable.mjs` を実行して `rumecode-portable.tar.gz`、
+  するか、`release` ブランチを push するとリリースできます。Release ワークフローが Web UI を
+  ビルドし、`node scripts/build-portable.mjs` を実行して `rumecode-portable.tar.gz`、
   `rumecode-portable.zip`、`SHA256SUMS.txt` を GitHub Release に添付します。
 
 ## ポータブル版アーカイブの作成

@@ -160,10 +160,10 @@ docker compose up -d --build
 - Set `RUMECODE_PORTABLE_DISABLE_UPDATE_CHECK=1` or pass `--no-update-check` to skip
   the background check at startup.
 - Maintainers publish releases by pushing a tag that matches `package.json`'s version
-  prefixed with `v` (for example `v0.1.0-alpha`). The Release workflow builds the Web
-  UI, runs `node scripts/build-portable.mjs`, creates `rumecode-portable.tar.gz`,
-  `rumecode-portable.zip` and `SHA256SUMS.txt`, and attaches them to the GitHub
-  Release.
+  prefixed with `v` (for example `v0.1.0-alpha`) or by pushing the `release` branch. The
+  Release workflow builds the Web UI, runs `node scripts/build-portable.mjs`, creates
+  `rumecode-portable.tar.gz`, `rumecode-portable.zip` and `SHA256SUMS.txt`, and attaches
+  them to the GitHub Release.
 
 ## Building portable archives
 

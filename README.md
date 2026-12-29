@@ -112,8 +112,9 @@ RumeCode は GitHub Releases で新しいバージョンを確認できます。
 
 アップデート確認は `RUMECODE_UPDATE_REPOSITORY`（既定 `suzz-u/RumeCode`）で指定した
 公開GitHubリポジトリを参照します。フォークでは自分の `owner/name` に変更してください。
-メンテナーはパッケージのバージョンと一致するタグ（例: `v0.1.0-alpha`）を push すると
-Release ワークフローがポータブル版アーカイブと `SHA256SUMS.txt` を作成・添付します。
+メンテナーはパッケージのバージョンと一致するタグ（例: `v0.1.0-alpha`）を push するか、
+`release` ブランチを push すると Release ワークフローが Web UI をビルドしてポータブル版
+アーカイブと `SHA256SUMS.txt` を作成し、GitHub Release に添付します。
 
 ## ローカル開発
 
