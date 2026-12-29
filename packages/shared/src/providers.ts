@@ -1,5 +1,5 @@
-import type { ProviderPreset, ProviderPresetId } from './types';
-import type { ProviderAdapterKind } from './constants';
+import type { ProviderPreset } from './types';
+import type { ProviderAdapterKind, ProviderPresetId } from './constants';
 
 export const PROVIDER_PRESETS: ProviderPreset[] = [
   {
