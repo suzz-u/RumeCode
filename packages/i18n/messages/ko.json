@@ -342,6 +342,14 @@
   "panels.terminal": "터미널",
   "panels.logs": "로그",
   "tools.arguments": "인수",
-  "tools.result": "결과"
+  "tools.result": "결과",
+  "commandPalette.toggleTheme": "라이트/다크 테마 전환",
+  "commandPalette.checkUpdates": "업데이트 확인",
+  "setup.firstProject.title": "첫 프로젝트 만들기",
+  "setup.firstProject.description": "지금 에이전트용 작업 공간을 만드세요. 건너뛰고 나중에 사이드바에서 만들 수도 있습니다.",
+  "setup.firstProject.placeholder": "프로젝트 이름",
+  "setup.firstProject.create": "프로젝트 만들고 시작",
+  "setup.firstProject.loginRequired": "로그인한 뒤 프로젝트 패널에서 프로젝트를 만드세요.",
+  "setup.done.description": "RumeCode 설정이 완료되었습니다. 첫 프로젝트를 만들거나 RumeCode를 여세요."
 }
 

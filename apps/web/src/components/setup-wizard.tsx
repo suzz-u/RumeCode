@@ -7,6 +7,7 @@ import {
   Check,
   CheckCircle2,
   ExternalLink,
+  FolderPlus,
   Loader2,
   Sparkles,
 } from 'lucide-react';
@@ -34,6 +35,7 @@ import { createTranslator, type MessageKey } from '@rumecode/i18n';
 import { api, ApiClientError, type ProviderTestResponse } from '@/lib/api';
 import { errorTranslationKey } from '@/lib/error-keys';
 import { applyThemePreference } from '@/lib/theme';
+import { useUiStore } from '@/store/ui';
 import { useToast } from './toast';
 
 type StepKey =
@@ -126,6 +128,11 @@ export function SetupWizard({
   const [validationError, setValidationError] = React.useState<string | null>(null);
   const [submitting, setSubmitting] = React.useState(false);
   const [setupComplete, setSetupComplete] = React.useState(false);
+  const [projectName, setProjectName] = React.useState('');
+  const [projectError, setProjectError] = React.useState<string | null>(null);
+  const [creatingProject, setCreatingProject] = React.useState(false);
+  const setActiveProjectId = useUiStore((state) => state.setActiveProjectId);
+  const setSidebarView = useUiStore((state) => state.setSidebarView);
 
   const selectedPreset = getProviderPreset(presetId);
   const steps = React.useMemo<StepKey[]>(() => {
@@ -326,6 +333,11 @@ export function SetupWizard({
         };
       }
       await api.setup(payload);
+      try {
+        await api.login(username.trim(), password);
+      } catch {
+        // The user can still sign in manually on the login screen.
+      }
       setSetupComplete(true);
       toast({ title: t('setup.done.title'), variant: 'success' });
     } catch (error) {
@@ -339,6 +351,32 @@ export function SetupWizard({
       toast({ title: t('setup.test.failure'), description: message, variant: 'error' });
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const createFirstProject = async () => {
+    const name = projectName.trim();
+    if (!name || creatingProject) return;
+    setCreatingProject(true);
+    setProjectError(null);
+    try {
+      const result = await api.createProject({ name });
+      setActiveProjectId(result.project.id);
+      setSidebarView('files');
+      toast({
+        title: t('project.created'),
+        description: result.project.name,
+        variant: 'success',
+      });
+      onComplete(language, theme);
+    } catch (error) {
+      if (error instanceof ApiClientError && error.status === 401) {
+        setProjectError(t('setup.firstProject.loginRequired'));
+      } else {
+        setProjectError(error instanceof Error ? error.message : t('errors.generic'));
+      }
+    } finally {
+      setCreatingProject(false);
     }
   };
 
@@ -902,10 +940,54 @@ export function SetupWizard({
                     {submitting ? t('app.saving') : t('common.finish')}
                   </Button>
                 ) : (
-                  <Button type="button" onClick={() => onComplete(language, theme)}>
-                    {t('setup.done.go')}
-                    <ArrowRight />
-                  </Button>
+                  <>
+                    <div className="rounded-md border border-border bg-background p-3">
+                      <p className="text-xs font-medium text-foreground">
+                        {t('setup.firstProject.title')}
+                      </p>
+                      <p className="mt-1 max-w-xl text-[11px] leading-4 text-muted">
+                        {t('setup.firstProject.description')}
+                      </p>
+                      <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                        <Input
+                          value={projectName}
+                          onChange={(event) => {
+                            setProjectName(event.target.value);
+                            setProjectError(null);
+                          }}
+                          placeholder={t('setup.firstProject.placeholder')}
+                          aria-label={t('setup.firstProject.placeholder')}
+                          className="h-8 min-w-0 flex-1 text-xs"
+                          maxLength={120}
+                          disabled={creatingProject}
+                        />
+                        <Button
+                          type="button"
+                          onClick={() => void createFirstProject()}
+                          disabled={creatingProject || !projectName.trim()}
+                        >
+                          {creatingProject ? (
+                            <Loader2 className="animate-spin" />
+                          ) : (
+                            <FolderPlus />
+                          )}
+                          {t('setup.firstProject.create')}
+                        </Button>
+                      </div>
+                      {projectError ? (
+                        <p
+                          role="alert"
+                          className="mt-2 rounded-md border border-destructive/30 bg-destructive/5 px-2.5 py-2 text-[11px] text-destructive"
+                        >
+                          {projectError}
+                        </p>
+                      ) : null}
+                    </div>
+                    <Button type="button" variant="outline" onClick={() => onComplete(language, theme)}>
+                      {t('setup.done.go')}
+                      <ArrowRight />
+                    </Button>
+                  </>
                 )}
               </section>
             ) : null}

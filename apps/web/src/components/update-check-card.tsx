@@ -18,7 +18,7 @@ import {
 } from '@rumecode/shared';
 import type { MessageKey } from '@rumecode/i18n';
 import { useAppSettings } from '@/context/app-settings';
-import { api } from '@/lib/api';
+import { api, ApiClientError } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
 import { describeApiError } from './provider-form-dialog';
 
@@ -83,7 +83,11 @@ export function UpdateCheckCard() {
       const next = await api.applyUpdate();
       setApplyResult(next);
     } catch (error) {
-      setApplyError(describeApiError(error, t));
+      setApplyError(
+        error instanceof ApiClientError && error.message
+          ? error.message
+          : describeApiError(error, t),
+      );
     } finally {
       setApplying(false);
     }

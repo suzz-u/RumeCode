@@ -277,6 +277,7 @@ export function AppShell({
       if (event.defaultPrevented || event.isComposing || event.repeat) return;
       const target = event.target instanceof HTMLElement ? event.target : null;
       if (target?.closest('.xterm')) return;
+      if (document.querySelector('[role="dialog"]')) return;
       if (settingsOpen || usageOpen || shortcutsOpen || paletteOpen) return;
       if (event.key === '?' && !event.metaKey && !event.ctrlKey && !event.altKey) {
         if (isEditableTarget(target)) return;

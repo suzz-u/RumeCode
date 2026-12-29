@@ -1,7 +1,7 @@
 'use client';
 
 import * as React from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   BarChart3,
   Bot,
@@ -14,13 +14,16 @@ import {
   Keyboard,
   MessageSquare,
   MessageSquarePlus,
+  Moon,
   Palette,
   PanelLeft,
   PanelRight,
+  RefreshCw,
   Search,
   Server,
   Settings,
   ShieldCheck,
+  Sun,
   Terminal,
 } from 'lucide-react';
 import {
@@ -38,7 +41,9 @@ import { useIsMobile } from '@/hooks/use-is-mobile';
 import { api } from '@/lib/api';
 import { useEditorStore } from '@/store/editor';
 import { useUiStore } from '@/store/ui';
+import { describeApiError } from './provider-form-dialog';
 import { SETTINGS_SECTIONS, type SettingsSection } from './settings-dialog';
+import { useToast } from './toast';
 
 type PaletteGroupId =
   | 'actions'
@@ -95,7 +100,9 @@ export function CommandPalette({
   onOpenUsage: () => void;
   onOpenShortcuts: () => void;
 }) {
-  const { t } = useAppSettings();
+  const { t, settings } = useAppSettings();
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
   const isMobile = useIsMobile();
   const [query, setQuery] = React.useState('');
   const [activeIndex, setActiveIndex] = React.useState(0);
@@ -157,6 +164,21 @@ export function CommandPalette({
   }, [debouncedQuery]);
 
   const close = React.useCallback(() => onOpenChange(false), [onOpenChange]);
+
+  const toggleTheme = React.useCallback(async () => {
+    const next = settings.theme === 'dark' ? 'light' : 'dark';
+    try {
+      const updated = await api.updateSettings({ theme: next });
+      queryClient.setQueryData(['settings'], updated);
+      toast({ title: t('settings.saved'), variant: 'success' });
+    } catch (error) {
+      toast({
+        title: t('settings.saveFailed'),
+        description: describeApiError(error, t),
+        variant: 'error',
+      });
+    }
+  }, [queryClient, settings.theme, t, toast]);
 
   const commands = React.useMemo<PaletteCommand[]>(() => {
     const list: PaletteCommand[] = [];
@@ -230,6 +252,30 @@ export function CommandPalette({
         },
       },
       {
+        id: 'action:toggle-theme',
+        group: 'actions',
+        label: t('commandPalette.toggleTheme'),
+        description: t(settings.theme === 'dark' ? 'setup.theme.dark' : 'setup.theme.light'),
+        keywords: 'theme dark light appearance colors',
+        icon: settings.theme === 'dark' ? <Sun /> : <Moon />,
+        run: () => {
+          close();
+          void toggleTheme();
+        },
+      },
+      {
+        id: 'action:check-updates',
+        group: 'actions',
+        label: t('commandPalette.checkUpdates'),
+        description: t('settings.about.updates'),
+        keywords: 'update version release github check',
+        icon: <RefreshCw />,
+        run: () => {
+          close();
+          onOpenSettings('about');
+        },
+      },
+      {
         id: 'navigation:search-chats',
         group: 'navigation',
         label: t('commandPalette.searchChats'),
@@ -276,6 +322,7 @@ export function CommandPalette({
         run: () => {
           close();
           setActiveProjectId(project.id);
+          setActiveChatId(null);
           setSidebarVisible(true);
           setSidebarView('files');
           if (isMobile) setMobileSidebarOpen(false);
@@ -344,8 +391,10 @@ export function CommandPalette({
     setRightVisible,
     setSidebarView,
     setSidebarVisible,
+    settings.theme,
     sidebarVisible,
     t,
+    toggleTheme,
   ]);
 
   const filteredGroups = React.useMemo(() => {
@@ -496,6 +545,18 @@ export function CommandPalette({
                   </div>
                 </section>
               ))}
+              {query.trim() === '' && (chatsQuery.isLoading || projectsQuery.isLoading) ? (
+                <section>
+                  <h3 className="mb-1 px-1.5 text-[10px] font-medium uppercase tracking-wide text-muted">
+                    {t('commandPalette.section.chats')}
+                  </h3>
+                  <div className="space-y-1 px-1.5">
+                    {[0, 1, 2].map((item) => (
+                      <div key={item} className="h-7 animate-pulse rounded-md bg-hover" />
+                    ))}
+                  </div>
+                </section>
+              ) : null}
               {activeProjectId && query.trim() && !fileSearchQuery.isLoading ? (
                 <p className="px-1.5 text-[10px] text-muted">
                   {t('commandPalette.filesHint')}

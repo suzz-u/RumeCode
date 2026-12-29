@@ -342,6 +342,14 @@
   "providers.fetchedModels": "找到 {count} 个模型",
   "providers.docs": "API 文档",
   "providers.presetHint": "预设会填写 Base URL 和 API 格式，你仍可修改 Base URL。",
-  "providers.customNote": "先选择接口格式，再输入服务文档中的 Base URL。"
+  "providers.customNote": "先选择接口格式，再输入服务文档中的 Base URL。",
+  "commandPalette.toggleTheme": "切换浅色/深色主题",
+  "commandPalette.checkUpdates": "检查更新",
+  "setup.firstProject.title": "创建第一个项目",
+  "setup.firstProject.description": "立即为智能体准备工作区。也可以跳过，稍后在侧边栏中创建项目。",
+  "setup.firstProject.placeholder": "项目名称",
+  "setup.firstProject.create": "创建项目并开始",
+  "setup.firstProject.loginRequired": "请登录后在项目面板中创建项目。",
+  "setup.done.description": "RumeCode 已完成设置。创建第一个项目或打开 RumeCode。"
 }
 
