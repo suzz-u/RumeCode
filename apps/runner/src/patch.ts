@@ -119,8 +119,11 @@ export async function applyPatchOperation(
         applyPatches(input.patch, {
           loadFile(patchInfo, callback) {
             try {
-              const isCreate = patchInfo.isCreate ?? false;
+              const extras = patchInfo as {
+                isCreate?: boolean;
+              };
               const oldName = stripPatchPrefix(patchInfo.oldFileName);
+              const isCreate = extras.isCreate ?? !oldName;
               if (isCreate || !oldName) {
                 callback(null, '');
                 return;
@@ -139,11 +142,16 @@ export async function applyPatchOperation(
                 callback(new Error('The patch could not be applied to the file'));
                 return;
               }
+              const extras = patchInfo as {
+                isDelete?: boolean;
+                isRename?: boolean;
+                newMode?: string;
+              };
               const oldRaw = stripPatchPrefix(patchInfo.oldFileName);
               const newRaw = stripPatchPrefix(patchInfo.newFileName);
-              const isDelete = patchInfo.isDelete ?? false;
-              const isRename = patchInfo.isRename ?? false;
-              const mode = modeFromGitMode(patchInfo.newMode);
+              const isDelete = extras.isDelete ?? !newRaw;
+              const isRename = extras.isRename ?? Boolean(oldRaw && newRaw && oldRaw !== newRaw);
+              const mode = modeFromGitMode(extras.newMode);
 
               if (isDelete) {
                 const target = oldRaw ?? newRaw;

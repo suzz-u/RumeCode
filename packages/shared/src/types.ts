@@ -125,7 +125,8 @@ export interface ProviderImagePart {
 export type ProviderContentPart = ProviderTextPart | ProviderImagePart;
 
 export type ProviderMessage =
-  | { role: 'system' | 'user'; content: string | ProviderContentPart[] }
+  | { role: 'system'; content: string | ProviderContentPart[] }
+  | { role: 'user'; content: string | ProviderContentPart[] }
   | { role: 'assistant'; content: string; toolCalls?: ToolCall[] }
   | { role: 'tool'; toolCallId: string; name: string; content: string };
 
