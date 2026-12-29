@@ -30,6 +30,7 @@ import {
   Select,
   Skeleton,
 } from '@rumecode/ui';
+import { intlLocale } from '@rumecode/shared';
 import type {
   UsageBreakdown,
   UsageRange,
@@ -72,7 +73,7 @@ function formatQuotaAmount(
 ): string {
   if (currency && /^[A-Za-z]{3}$/.test(currency)) {
     try {
-      return new Intl.NumberFormat(locale === 'ja' ? 'ja-JP' : 'en-US', {
+      return new Intl.NumberFormat(intlLocale(locale), {
         style: 'currency',
         currency: currency.toUpperCase(),
         maximumFractionDigits: 2,
@@ -81,7 +82,7 @@ function formatQuotaAmount(
       // Fall through to the plain number format.
     }
   }
-  return new Intl.NumberFormat(locale === 'ja' ? 'ja-JP' : 'en-US', {
+  return new Intl.NumberFormat(intlLocale(locale), {
     maximumFractionDigits: 2,
   }).format(Number.isFinite(value) ? value : 0);
 }

@@ -171,3 +171,16 @@ export function firstNonEmpty<T>(...values: (T | null | undefined)[]): T | undef
     return true;
   });
 }
+
+export function intlLocale(locale: string): string {
+  switch (locale) {
+    case 'ja':
+      return 'ja-JP';
+    case 'zh-CN':
+      return 'zh-CN';
+    case 'ko':
+      return 'ko-KR';
+    default:
+      return 'en-US';
+  }
+}

@@ -31,7 +31,7 @@ import {
   Tooltip,
 } from '@rumecode/ui';
 import type { MessageKey } from '@rumecode/i18n';
-import type { GitBranchDto, GitChangeDto } from '@rumecode/shared';
+import type { GitBranchDto, GitChangeDto, GitCommitDto } from '@rumecode/shared';
 import { useAppSettings } from '@/context/app-settings';
 import { api, ApiClientError } from '@/lib/api';
 import { errorTranslationKey } from '@/lib/error-keys';
@@ -39,6 +39,7 @@ import { formatDateTime } from '@/lib/format';
 import { useUiStore } from '@/store/ui';
 import { useToast } from './toast';
 import { ConfirmDialog } from './confirm-dialog';
+import { GitRestoreFileDialog } from './git-restore-file-dialog';
 import { TextPromptDialog } from './text-prompt-dialog';
 
 export function GitPanel() {
@@ -55,6 +56,7 @@ export function GitPanel() {
   const [pullOpen, setPullOpen] = React.useState(false);
   const [createBranchOpen, setCreateBranchOpen] = React.useState(false);
   const [deleteBranchTarget, setDeleteBranchTarget] = React.useState<string | null>(null);
+  const [restoreCommit, setRestoreCommit] = React.useState<GitCommitDto | null>(null);
 
   const statusQuery = useQuery({
     queryKey: ['git', projectId, 'status'],
@@ -573,6 +575,16 @@ export function GitPanel() {
                           )}
                         </span>
                       </p>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="mt-1 h-6 px-1.5 text-[10px]"
+                        onClick={() => setRestoreCommit(commit)}
+                      >
+                        <RotateCcw className="size-3" />
+                        {t('git.restoreFile')}
+                      </Button>
                     </div>
                   ))}
                 </div>
@@ -654,6 +666,14 @@ export function GitPanel() {
           invalidate();
           void queryClient.invalidateQueries({ queryKey: ['git', projectId, 'branches'] });
         }}
+      />
+      <GitRestoreFileDialog
+        open={Boolean(restoreCommit)}
+        onOpenChange={(open) => {
+          if (!open) setRestoreCommit(null);
+        }}
+        projectId={projectId}
+        commit={restoreCommit}
       />
     </div>
   );

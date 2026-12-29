@@ -5,6 +5,50 @@ All notable changes to RumeCode are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Command palette (`Mod+K`, Ctrl+K, or the Command button in the sidebar and mobile
+  header): search actions, settings sections, chats, projects and files in the active
+  project; navigate with arrow keys, run with Enter and close with Esc. `/` now opens
+  sidebar chat search, and the keyboard shortcuts dialog lists both shortcuts.
+- Prompt templates: save reusable prompts in the composer dialog (SQLite migration
+  `0004_prompt_templates`, `GET/POST /api/prompt-templates`, `DELETE
+  /api/prompt-templates/:id`), search and insert them into the message box without
+  sending automatically, and delete templates with confirmation.
+- Agent run history: `GET /api/projects/:id/agent-runs` lists recent runs across a
+  project's chats with status, duration, cost, tool-call count and errors, openable
+  from Project info.
+- Git restore from commit: the Git panel history list opens a dialog that lists files
+  changed by a commit, previews the diff between that version and the working file
+  (`GET /api/projects/:id/git/commit-files` and `GET /api/projects/:id/git/commit-file`
+  through the runner, including deleted files from the parent commit), and restores
+  the selected file into the worktree with `POST /api/projects/:id/git/restore-file`.
+- Provider model auto-detect and bulk add: Models settings has an "Auto-detect models"
+  dialog and provider connection tests let you select discovered models and add them
+  in one request (`POST /api/providers/:id/models/import`), skipping existing models
+  and optionally creating/importing while saving a provider.
+- Additional UI languages: Simplified Chinese (`zh-CN`) and Korean (`ko`) alongside
+  English and Japanese, with locale-aware number/date formatting, AI response language
+  selection, multilingual setup wizard language cards and partial translations that
+  fall back to English for untranslated keys.
+- Automatic update notification banner at startup when GitHub Releases has a newer
+  version, dismissible per version with a link to Settings → About.
+- One-click in-app updates for the portable edition: Settings → About checks the
+  release and installs it with `POST /api/updates/apply`; the launcher restarts all
+  services automatically after the update and the page reloads when the API is back.
+  Docker and source editions show their update commands.
+- Setup wizard improvements: all four languages, mismatch/more localized errors,
+  AI response language options for every locale and clearer progress.
+- Tests for prompt template storage/validation, new request schemas, update apply
+  errors and locale helpers.
+- Restricted license notice in the About dialog linking to the repository `LICENSE`.
+
+### Changed
+
+- `PROGRESS.md`, i18n catalogs and error messages updated for the new features.
+
 ## [0.1.0-alpha] - 2026-12-29
 
 First public alpha. The core self-hosted coding agent is implemented; see
@@ -211,6 +255,23 @@ First public alpha. The core self-hosted coding agent is implemented; see
   instructions are included in the agent's prompt starting with the next agent run.
   After saving, project info, file tree and diffs refresh, and buttons and the editor
   are disabled with a spinner while saving.
+- Apply chat code blocks to files: code blocks in assistant messages of project chats
+  now have an "Apply to file" button in their header. It opens a 640px dialog where you
+  choose an existing project file or enter a new relative path, reads the current file
+  (missing paths are shown as new files), and previews the resulting diff with the
+  target path and added/removed line counts. Applying writes the code block through the
+  authenticated runner-backed file API (atomic write, creating new paths), reports path
+  validation and write errors inside the dialog, and refreshes the file tree, file
+  queries and any open editor tab for the applied file. Nothing is written until you
+  confirm.
+- Search-and-replace in the file search panel: content search now includes a replacement
+  input and "Replace all" action. It opens a 720px confirmation dialog showing the match
+  and file counts plus per-file before/after preview lines loaded from the authenticated
+  `POST /api/projects/:id/search/replace/preview` API. Confirming calls
+  `POST /api/projects/:id/search/replace`, which rewrites matched files atomically
+  through the runner, follows the same ignore/secret and binary-file rules as content
+  search, reports per-file failures and scan truncation honestly, and refreshes the file
+  tree, search results and open editors afterwards.
 - Documentation (English and Japanese READMEs and guides, including a portable and
   updates guide), architecture, security, contribution and roadmap documents, unit
   tests (including version comparison) and GitHub Actions CI with portable script checks

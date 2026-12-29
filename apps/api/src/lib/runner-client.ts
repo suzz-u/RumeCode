@@ -1,4 +1,4 @@
-import { RUNNER_HEADER, type ProviderQuotaInfo } from '@rumecode/shared';
+import { RUNNER_HEADER, type ProviderQuotaInfo, type SearchReplacePreviewDto, type SearchReplaceResultDto } from '@rumecode/shared';
 import { ApiError } from './errors';
 
 export interface RunnerFileNode {
@@ -471,6 +471,37 @@ export class RunnerClient {
     return this.postJson(`/projects/${encodeURIComponent(projectId)}/search-content`, input);
   }
 
+  previewReplaceContent(
+    projectId: string,
+    input: {
+      pattern: string;
+      replacement: string;
+      path?: string;
+      regex?: boolean;
+      caseSensitive?: boolean;
+      mode: 'ai' | 'user';
+    },
+  ): Promise<SearchReplacePreviewDto> {
+    return this.postJson(
+      `/projects/${encodeURIComponent(projectId)}/search-replace/preview`,
+      input,
+    );
+  }
+
+  replaceContent(
+    projectId: string,
+    input: {
+      pattern: string;
+      replacement: string;
+      path?: string;
+      regex?: boolean;
+      caseSensitive?: boolean;
+      mode: 'ai' | 'user';
+    },
+  ): Promise<SearchReplaceResultDto> {
+    return this.postJson(`/projects/${encodeURIComponent(projectId)}/search-replace`, input);
+  }
+
   inspectDependencies(projectId: string): Promise<RunnerInspectDependencies> {
     return this.getJson(`/projects/${encodeURIComponent(projectId)}/dependencies`, { mode: 'ai' });
   }
@@ -540,6 +571,20 @@ export class RunnerClient {
 
   gitShow(projectId: string, ref?: string): Promise<RunnerGitShow> {
     return this.getJson(`/projects/${encodeURIComponent(projectId)}/git/show`, { ref });
+  }
+
+  gitCommitFiles(projectId: string, ref?: string): Promise<{
+    files: Array<{ path: string; change: 'A' | 'M' | 'D' | 'R' | 'T'; oldPath?: string }>;
+    truncated: boolean;
+  }> {
+    return this.getJson(`/projects/${encodeURIComponent(projectId)}/git/commit-files`, { ref });
+  }
+
+  gitReadCommitFile(
+    projectId: string,
+    input: { ref?: string; path: string },
+  ): Promise<{ path: string; content: string; binary: boolean; size: number }> {
+    return this.getJson(`/projects/${encodeURIComponent(projectId)}/git/commit-file`, input);
   }
 
   gitInit(projectId: string): Promise<RunnerGitStatus> {

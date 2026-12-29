@@ -6,6 +6,7 @@ import {
   AtSign,
   Command,
   File as FileIcon,
+  FileText,
   Folder,
   GitBranch,
   Image as ImageIcon,
@@ -32,6 +33,7 @@ import { useAppSettings } from '@/context/app-settings';
 import { api, type RunnerFileNode } from '@/lib/api';
 import { isTextAttachment } from '@/lib/language';
 import { useEditorStore } from '@/store/editor';
+import { PromptTemplatesDialog } from './prompt-templates-dialog';
 import { useToast } from './toast';
 
 export const SLASH_COMMANDS = [
@@ -131,6 +133,7 @@ export function Composer({
     query: string;
   } | null>(null);
   const [slashQuery, setSlashQuery] = React.useState<string | null>(null);
+  const [templatesOpen, setTemplatesOpen] = React.useState(false);
   const [highlight, setHighlight] = React.useState(0);
   const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -651,6 +654,17 @@ export function Composer({
                 <Command />
               </Button>
             </Tooltip>
+            <Tooltip content={t('promptTemplates.open')}>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="size-7"
+                onClick={() => setTemplatesOpen(true)}
+                aria-label={t('promptTemplates.open')}
+              >
+                <FileText />
+              </Button>
+            </Tooltip>
             {attachments.length > 0 ? (
               <Badge variant="outline" className="ml-1">
                 {t('chat.attachments', { count: attachments.length })}
@@ -687,6 +701,11 @@ export function Composer({
           </div>
         </div>
       </div>
+      <PromptTemplatesDialog
+        open={templatesOpen}
+        onOpenChange={setTemplatesOpen}
+        onInsert={(templateContent) => insertAtCursor(templateContent)}
+      />
     </div>
   );
 }

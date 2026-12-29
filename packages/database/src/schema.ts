@@ -301,6 +301,18 @@ export const checkpoints = sqliteTable(
   ],
 );
 
+export const promptTemplates = sqliteTable(
+  'prompt_templates',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    content: text('content').notNull(),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [index('prompt_templates_name_idx').on(table.name)],
+);
+
 export const databaseSchema = {
   settings,
   users,
@@ -316,6 +328,7 @@ export const databaseSchema = {
   usageRecords,
   tasks,
   checkpoints,
+  promptTemplates,
 };
 
 export type DatabaseSchema = typeof databaseSchema;

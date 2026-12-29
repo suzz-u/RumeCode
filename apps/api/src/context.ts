@@ -8,6 +8,7 @@ import { ChatService } from './services/chats';
 import { CommitMessageService } from './services/commit-message';
 import { ModelService } from './services/models';
 import { ProjectService } from './services/projects';
+import { PromptTemplateService } from './services/prompt-templates';
 import { ProviderService } from './services/providers';
 import { SetupService } from './services/setup';
 import { ToolExecutor } from './services/tool-executor';
@@ -32,6 +33,7 @@ export interface AppContext {
   commitMessage: CommitMessageService;
   setup: SetupService;
   updates: UpdateService;
+  promptTemplates: PromptTemplateService;
 }
 
 export function buildAppContext(input: {
@@ -59,7 +61,12 @@ export function buildAppContext(input: {
     input.events,
   );
   const setup = new SetupService(input.db, input.masterKey);
-  const updates = new UpdateService(input.config.updateRepository);
+  const updates = new UpdateService(
+    input.config.updateRepository,
+    input.config.installMode,
+    input.config.portableRoot,
+  );
+  const promptTemplates = new PromptTemplateService(input.db);
   return {
     config: input.config,
     db: input.db,
@@ -78,5 +85,6 @@ export function buildAppContext(input: {
     commitMessage,
     setup,
     updates,
+    promptTemplates,
   };
 }

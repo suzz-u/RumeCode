@@ -3,8 +3,16 @@ import {
   LIMITS,
   estimateTokens,
   type AgentMode,
+  type Locale,
   type ProviderMessage,
 } from '@rumecode/shared';
+
+const AI_LANGUAGE_LABELS: Record<Locale, string> = {
+  en: 'English',
+  ja: 'Japanese',
+  'zh-CN': 'Simplified Chinese',
+  ko: 'Korean',
+};
 
 export interface SystemPromptInput {
   mode: AgentMode;
@@ -12,7 +20,7 @@ export interface SystemPromptInput {
   projectDescription?: string | null;
   projectInstructions?: string | null;
   agentsInstructions?: string | null;
-  aiLanguage: 'en' | 'ja' | 'auto';
+  aiLanguage: Locale | 'auto';
   hasProject: boolean;
   projectDefaultModel?: string | null;
   now?: Date;
@@ -28,11 +36,9 @@ const MODE_GUIDANCE: Record<AgentMode, string> = {
 export function buildSystemPrompt(input: SystemPromptInput): string {
   const now = input.now ?? new Date();
   const languageLine =
-    input.aiLanguage === 'ja'
-      ? 'Respond in Japanese unless the user asks for another language.'
-      : input.aiLanguage === 'en'
-        ? 'Respond in English unless the user asks for another language.'
-        : 'Respond in the same language as the user.';
+    input.aiLanguage === 'auto'
+      ? 'Respond in the same language as the user.'
+      : `Respond in ${AI_LANGUAGE_LABELS[input.aiLanguage] ?? 'English'} unless the user asks for another language.`;
 
   const sections: string[] = [
     `You are ${APP_NAME}, a self-hosted AI coding agent. You work inside an isolated project sandbox through tools.`,
@@ -97,7 +103,7 @@ export function buildTitlePrompt(firstMessage: string): string {
 export function buildCommitMessagePrompt(input: {
   diff: string;
   truncated: boolean;
-  language: 'en' | 'ja';
+  language: Locale;
 }): { system: string; user: string } {
   const system = [
     'You write clear, concise Git commit messages from staged diffs.',
@@ -106,7 +112,7 @@ export function buildCommitMessagePrompt(input: {
     '- If the change needs explanation, add one blank line and a short body (a few short lines or bullet points, wrapped at 72 characters). Omit the body when the subject is enough.',
     '- Describe only the changes shown in the diff. Do not invent tests, issues, or unrelated work.',
     '- Never include API keys, tokens, passwords, or other secret values in the message.',
-    `- Write the commit message in ${input.language === 'ja' ? 'Japanese' : 'English'}.`,
+    `- Write the commit message in ${AI_LANGUAGE_LABELS[input.language] ?? 'English'}.`,
     '- Return only the commit message text, with no code fences, surrounding quotes, or commentary.',
   ].join('\n');
   const user = [

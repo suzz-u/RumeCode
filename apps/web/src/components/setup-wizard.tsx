@@ -20,9 +20,10 @@ import {
 } from '@rumecode/ui';
 import {
   LIMITS,
+  LOCALE_LABELS,
+  LOCALES,
   PROVIDER_PRESETS,
   getProviderPreset,
-  providerNameFromPreset,
   type Locale,
   type ProviderAdapterKind,
   type ProviderModelInfo,
@@ -31,6 +32,7 @@ import {
 } from '@rumecode/shared';
 import { createTranslator, type MessageKey } from '@rumecode/i18n';
 import { api, ApiClientError, type ProviderTestResponse } from '@/lib/api';
+import { errorTranslationKey } from '@/lib/error-keys';
 import { applyThemePreference } from '@/lib/theme';
 import { useToast } from './toast';
 
@@ -55,6 +57,13 @@ const STEP_LABELS: Record<StepKey, MessageKey> = {
   test: 'setup.step.test',
   workspace: 'setup.step.workspace',
   done: 'setup.step.done',
+};
+
+const LANGUAGE_DESCRIPTIONS: Record<Locale, string> = {
+  en: 'Show the interface in English.',
+  ja: '管理画面を日本語で表示します。',
+  'zh-CN': '以简体中文显示界面。',
+  ko: '인터페이스를 한국어로 표시합니다.',
 };
 
 function isHttpUrl(value: string): boolean {
@@ -159,7 +168,7 @@ export function SetupWizard({
         return false;
       }
       if (password !== passwordConfirm) {
-        setValidationError(t('setup.requiredAdmin'));
+        setValidationError(t('setup.admin.passwordMismatch'));
         return false;
       }
     }
@@ -388,22 +397,21 @@ export function SetupWizard({
                 <h1 className="text-lg font-semibold tracking-tight">{t('setup.language.title')}</h1>
                 <p className="text-sm text-muted">{t('setup.language.description')}</p>
                 <div className="grid gap-2 sm:grid-cols-2">
-                  {(['en', 'ja'] as const).map((code) => (
+                  {LOCALES.map((code) => (
                     <button
                       key={code}
                       type="button"
                       onClick={() => setLanguage(code)}
+                      aria-pressed={language === code}
                       className={`rounded-md border px-4 py-3 text-left transition-colors ${
                         language === code
                           ? 'border-accent bg-accent/10 text-foreground'
                           : 'border-border bg-background text-muted hover:bg-hover hover:text-foreground'
                       }`}
                     >
-                      <p className="text-sm font-medium">{code === 'ja' ? '日本語' : 'English'}</p>
+                      <p className="text-sm font-medium">{LOCALE_LABELS[code]}</p>
                       <p className="mt-1 text-xs text-muted">
-                        {code === 'ja'
-                          ? '管理画面を日本語で表示します。'
-                          : 'Show the interface in English.'}
+                        {LANGUAGE_DESCRIPTIONS[code]}
                       </p>
                     </button>
                   ))}
@@ -791,7 +799,14 @@ export function SetupWizard({
                 {testResult && !testResult.ok && testResult.error ? (
                   <div className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-xs">
                     <p className="font-medium text-destructive">{t('setup.test.failure')}</p>
-                    <p className="mt-1 break-words text-foreground">{testResult.error.message}</p>
+                    {(() => {
+                      const key = errorTranslationKey(testResult.error.code) as MessageKey;
+                      return (
+                        <p className="mt-1 break-words text-foreground">
+                          {key !== 'errors.generic' ? t(key) : testResult.error.message}
+                        </p>
+                      );
+                    })()}
                     {testResult.error.details ? (
                       <pre className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap break-words font-mono text-[10px] text-muted">
                         {testResult.error.details}
@@ -823,8 +838,11 @@ export function SetupWizard({
                       onChange={(event) => setAiLanguage(event.target.value as 'auto' | Locale)}
                     >
                       <option value="auto">{t('setup.workspace.aiLanguageAuto')}</option>
-                      <option value="en">English</option>
-                      <option value="ja">日本語</option>
+                      {LOCALES.map((code) => (
+                        <option key={code} value={code}>
+                          {LOCALE_LABELS[code]}
+                        </option>
+                      ))}
                     </Select>
                   </div>
                 </div>
@@ -853,7 +871,7 @@ export function SetupWizard({
                   </div>
                   <div className="flex justify-between gap-3">
                     <span className="text-muted">{t('common.language')}</span>
-                    <span className="font-medium text-foreground">{language === 'ja' ? '日本語' : 'English'}</span>
+                    <span className="font-medium text-foreground">{LOCALE_LABELS[language]}</span>
                   </div>
                   <div className="flex justify-between gap-3">
                     <span className="text-muted">{t('common.theme')}</span>

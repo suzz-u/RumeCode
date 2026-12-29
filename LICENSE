@@ -1,3 +1,29 @@
+RumeCode Restricted License
+
+All rights reserved except as stated below. These terms cover the original
+RumeCode code and documentation supplied under this license to the extent
+controlled by the project owner (GitHub: @suzz-u).
+
+You may inspect, download, build, install, configure and run the unmodified
+software for your own use, including self-hosting. You may make copies needed
+for those purposes and backups, retaining all copyright and license notices.
+Using supported settings, installing official updates and editing your own
+projects or data are permitted.
+
+Without prior written permission from @suzz-u, no other person may modify
+this software, even privately, create derivative works, redistribute, sell,
+sublicense or publish it or any part of it, in source or compiled form.
+
+These restrictions do not override non-waivable legal rights, rights granted
+under GitHub's applicable terms for public repositories, or separate licenses
+for third-party material. They do not revoke any earlier grants. The software
+is provided as is, without warranty, to the extent permitted by law.
+
+Historical notice ONLY for material previously licensed under MIT:
+The following grant remains applicable to that material. It does not apply
+to new material licensed only under the RumeCode Restricted License.
+
+
 MIT License
 
 Copyright (c) 2025 RumeCode contributors

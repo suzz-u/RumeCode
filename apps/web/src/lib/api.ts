@@ -1,4 +1,5 @@
 import type {
+  AgentRunHistoryDto,
   AuthSessionDto,
   AuthUserDto,
   ChatAttachment,
@@ -10,6 +11,8 @@ import type {
   CheckpointRestoreDto,
   GitBranchDto,
   GitCommitDto,
+  GitCommitFileContentDto,
+  GitCommitFileDto,
   GitCommitMessageDto,
   GitPullResultDto,
   GitPushResultDto,
@@ -23,11 +26,16 @@ import type {
   ProjectInstructionFileDto,
   ProjectInstructionFilePath,
   ProjectPermissionsDto,
+  PromptTemplateDto,
+  ProviderModelImportResultDto,
   ProviderModelInfo,
   ProviderQuotaInfo,
   ProviderSummary,
+  SearchReplacePreviewDto,
+  SearchReplaceResultDto,
   Settings,
   SetupStatusDto,
+  UpdateApplyResultDto,
   UpdateCheckResult,
   UsageDashboardDto,
   UsageRange,
@@ -278,7 +286,17 @@ export const api = {
     request<UpdateCheckResult>(
       `/api/updates/check${queryString({ force: force ? 1 : undefined })}`,
     ),
+  applyUpdate: () => jsonRequest<UpdateApplyResultDto>('/api/updates/apply', 'POST', {}),
   exportData: () => request<Blob>('/api/data/export', {}, true),
+  listPromptTemplates: () =>
+    request<{ templates: PromptTemplateDto[] }>('/api/prompt-templates'),
+  createPromptTemplate: (payload: { name: string; content: string }) =>
+    jsonRequest<{ template: PromptTemplateDto }>('/api/prompt-templates', 'POST', payload),
+  deletePromptTemplate: (id: string) =>
+    jsonRequest<{ ok: boolean }>(
+      `/api/prompt-templates/${encodeURIComponent(id)}`,
+      'DELETE',
+    ),
 
   listProviders: () => request<{ providers: ProviderSummary[] }>('/api/providers'),
   createProvider: (payload: unknown) =>
@@ -294,6 +312,12 @@ export const api = {
   discoverModels: (id: string) =>
     request<{ models: ProviderModelInfo[] }>(
       `/api/providers/${encodeURIComponent(id)}/models/discover`,
+    ),
+  importProviderModels: (id: string, modelIds?: string[]) =>
+    jsonRequest<ProviderModelImportResultDto>(
+      `/api/providers/${encodeURIComponent(id)}/models/import`,
+      'POST',
+      modelIds ? { modelIds } : {},
     ),
   providerLimits: (id: string) =>
     request<ProviderLimitsResponse>(`/api/providers/${encodeURIComponent(id)}/limits`),
@@ -366,6 +390,10 @@ export const api = {
       'PUT',
       payload,
     ),
+  listAgentRuns: (id: string) =>
+    request<{ runs: AgentRunHistoryDto[] }>(
+      `/api/projects/${encodeURIComponent(id)}/agent-runs`,
+    ),
   exportProjectZip: (id: string) =>
     request<Blob>(`/api/projects/${encodeURIComponent(id)}/export-zip`, {}, true),
   tree: (
@@ -432,6 +460,36 @@ export const api = {
     request<SearchContentResponse>(
       `/api/projects/${encodeURIComponent(id)}/search/content${queryString(params)}`,
     ),
+  previewReplaceContent: (
+    id: string,
+    params: {
+      pattern: string;
+      replacement: string;
+      path?: string;
+      regex?: boolean;
+      caseSensitive?: boolean;
+    },
+  ) =>
+    jsonRequest<SearchReplacePreviewDto>(
+      `/api/projects/${encodeURIComponent(id)}/search/replace/preview`,
+      'POST',
+      params,
+    ),
+  replaceContent: (
+    id: string,
+    params: {
+      pattern: string;
+      replacement: string;
+      path?: string;
+      regex?: boolean;
+      caseSensitive?: boolean;
+    },
+  ) =>
+    jsonRequest<SearchReplaceResultDto>(
+      `/api/projects/${encodeURIComponent(id)}/search/replace`,
+      'POST',
+      params,
+    ),
   inspectDependencies: (id: string) =>
     request<InspectDependenciesResponse>(`/api/projects/${encodeURIComponent(id)}/dependencies`),
   gitStatus: (id: string) =>
@@ -442,6 +500,20 @@ export const api = {
     request<GitLogResponse>(`/api/projects/${encodeURIComponent(id)}/git/log${queryString(params)}`),
   gitShow: (id: string, ref?: string) =>
     request<GitShowResponse>(`/api/projects/${encodeURIComponent(id)}/git/show${queryString({ ref })}`),
+  gitCommitFiles: (id: string, ref: string) =>
+    request<{ files: GitCommitFileDto[]; truncated: boolean }>(
+      `/api/projects/${encodeURIComponent(id)}/git/commit-files${queryString({ ref })}`,
+    ),
+  gitReadCommitFile: (id: string, ref: string, path: string) =>
+    request<GitCommitFileContentDto>(
+      `/api/projects/${encodeURIComponent(id)}/git/commit-file${queryString({ ref, path })}`,
+    ),
+  gitRestoreFile: (id: string, ref: string, path: string) =>
+    jsonRequest<{ path: string; restoredFrom: string; content: string }>(
+      `/api/projects/${encodeURIComponent(id)}/git/restore-file`,
+      'POST',
+      { ref, path },
+    ),
   gitBranches: (id: string) =>
     request<GitBranchesResponse>(`/api/projects/${encodeURIComponent(id)}/git/branches`),
   gitInit: (id: string) =>

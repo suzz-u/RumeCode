@@ -121,6 +121,8 @@ export function ProviderFormDialog({
   const [testing, setTesting] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
   const [testResult, setTestResult] = React.useState<ProviderTestResponse | null>(null);
+  const [selectedModels, setSelectedModels] = React.useState<Set<string>>(new Set());
+  const [importingModels, setImportingModels] = React.useState(false);
   const [formError, setFormError] = React.useState<string | null>(null);
 
   React.useEffect(() => {
@@ -150,6 +152,7 @@ export function ProviderFormDialog({
       setEnabled(true);
     }
     setTestResult(null);
+    setSelectedModels(new Set());
     setFormError(null);
     setTesting(false);
     setSaving(false);
@@ -164,7 +167,7 @@ export function ProviderFormDialog({
   const headersParsed = React.useMemo(() => parseHeaderLines(headersText), [headersText]);
   const headersDirty = headersText.trim().length > 0 || removeHeaders;
   const headersValid = headersParsed.ok;
-  const busy = saving || testing;
+  const busy = saving || testing || importingModels;
   const canSubmit = baseUrlValid && proxyUrlValid && headersValid && !busy;
 
   const choosePreset = (nextId: ProviderPresetId) => {
@@ -219,6 +222,11 @@ export function ProviderFormDialog({
         });
       }
       setTestResult(result);
+      if (result.ok && result.models?.length) {
+        setSelectedModels(new Set(result.models.map((model) => model.id)));
+      } else {
+        setSelectedModels(new Set());
+      }
     } catch (error) {
       setTestResult({
         ok: false,
@@ -236,11 +244,41 @@ export function ProviderFormDialog({
     }
   };
 
+  const importSelectedModels = async (providerId: string) => {
+    const ids = [...selectedModels];
+    if (ids.length === 0 || importingModels) return null;
+    setImportingModels(true);
+    try {
+      const result = await api.importProviderModels(providerId, ids);
+      await queryClient.invalidateQueries({ queryKey: ['models'] });
+      await queryClient.invalidateQueries({ queryKey: ['settings'] });
+      await queryClient.invalidateQueries({ queryKey: ['projects'] });
+      toast({
+        title: t('models.importResult', {
+          added: result.added.length,
+          skipped: result.skipped.length,
+        }),
+        variant: 'success',
+      });
+      return result;
+    } catch (error) {
+      toast({
+        title: t('models.importFailed'),
+        description: describeApiError(error, t),
+        variant: 'error',
+      });
+      return null;
+    } finally {
+      setImportingModels(false);
+    }
+  };
+
   const save = async () => {
     if (!canSubmit) return;
     setSaving(true);
     setFormError(null);
     try {
+      let providerId = provider?.id ?? null;
       if (provider) {
         const patch: Record<string, unknown> = {
           name: finalName,
@@ -255,7 +293,7 @@ export function ProviderFormDialog({
         if (headersDirty && headersParsed.ok) patch.customHeaders = headersParsed.headers;
         await api.updateProvider(provider.id, patch);
       } else {
-        await api.createProvider({
+        const created = await api.createProvider({
           name: finalName,
           preset: presetId,
           adapter: effectiveAdapter,
@@ -265,6 +303,10 @@ export function ProviderFormDialog({
           proxyUrl: trimmedProxyUrl || null,
           enabled,
         });
+        providerId = created.provider.id;
+      }
+      if (providerId && testResult?.ok && selectedModels.size > 0) {
+        await importSelectedModels(providerId);
       }
       await queryClient.invalidateQueries({ queryKey: ['providers'] });
       await queryClient.invalidateQueries({ queryKey: ['models'] });
@@ -512,12 +554,71 @@ export function ProviderFormDialog({
                       <p className="mt-0.5 break-words text-muted">{testResult.message}</p>
                     ) : null}
                     {testResult.models && testResult.models.length > 0 ? (
-                      <div className="mt-1 max-h-24 overflow-y-auto font-mono text-[10px] leading-4 text-muted">
-                        {testResult.models.slice(0, 30).map((model) => (
-                          <div key={model.id} className="truncate">
-                            {model.id}
-                          </div>
-                        ))}
+                      <div className="mt-2 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-[10px] text-muted">
+                            {t('models.detectedCount', { count: testResult.models.length })}
+                          </p>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="h-6 px-2 text-[10px]"
+                            onClick={() =>
+                              setSelectedModels((current) =>
+                                current.size > 0
+                                  ? new Set()
+                                  : new Set(testResult.models!.map((model) => model.id)),
+                              )
+                            }
+                            disabled={busy || importingModels}
+                          >
+                            {selectedModels.size > 0
+                              ? t('models.clearSelection')
+                              : t('models.selectAll')}
+                          </Button>
+                        </div>
+                        <div className="max-h-28 space-y-1 overflow-y-auto font-mono text-[10px] leading-4 text-muted">
+                          {testResult.models.slice(0, 50).map((model) => (
+                            <label
+                              key={model.id}
+                              className="flex cursor-pointer items-center gap-1.5"
+                            >
+                              <input
+                                type="checkbox"
+                                className="size-3"
+                                style={{ accentColor: 'var(--accent)' }}
+                                checked={selectedModels.has(model.id)}
+                                onChange={(event) => {
+                                  setSelectedModels((current) => {
+                                    const next = new Set(current);
+                                    if (event.target.checked) next.add(model.id);
+                                    else next.delete(model.id);
+                                    return next;
+                                  });
+                                }}
+                                disabled={busy || importingModels}
+                              />
+                              <span className="truncate">{model.id}</span>
+                            </label>
+                          ))}
+                        </div>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-6 px-2 text-[10px]"
+                          disabled={busy || importingModels || selectedModels.size === 0}
+                          onClick={() => {
+                            if (provider) void importSelectedModels(provider.id);
+                            else void save();
+                          }}
+                        >
+                          {importingModels ? <Loader2 className="size-3 animate-spin" /> : null}
+                          {provider
+                            ? t('models.importSelected', { count: selectedModels.size })
+                            : t('models.saveAndImport', { count: selectedModels.size })}
+                        </Button>
                       </div>
                     ) : null}
                   </div>

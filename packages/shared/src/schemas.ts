@@ -86,6 +86,20 @@ export const providerUpdateSchema = z.object({
   enabled: z.boolean().optional(),
 });
 
+export const providerModelImportSchema = z.object({
+  modelIds: z.array(z.string().min(1).max(300)).max(500).optional(),
+});
+
+export const promptTemplateCreateSchema = z.object({
+  name: trimmedString(1, 100),
+  content: z.string().trim().min(1).max(10_000),
+});
+
+export const gitRestoreFileSchema = z.object({
+  ref: z.string().min(1).max(200),
+  path: z.string().min(1).max(1000),
+});
+
 export const modelInputSchema = z.object({
   providerId: z.string().min(1).max(100),
   modelId: trimmedString(1, 200),
@@ -119,7 +133,7 @@ export const setupSchema = z.object({
   adminPassword: z.string().min(10).max(200),
   theme: z.enum(THEMES),
   workspaceName: trimmedString(1, 80).optional().default('Workspace'),
-  aiLanguage: z.enum(['en', 'ja', 'auto']).optional().default('auto'),
+  aiLanguage: z.enum(LOCALES).or(z.literal('auto')).optional().default('auto'),
   provider: providerDraftSchema.optional(),
   model: z
     .object({
@@ -267,6 +281,21 @@ export const fileDeleteSchema = z.object({
   path: z.string().min(1).max(1000),
 });
 
+export const searchReplaceSchema = z.object({
+  pattern: z
+    .string()
+    .min(1)
+    .max(500)
+    .refine((value) => !value.includes('\0'), 'The pattern cannot contain null bytes'),
+  replacement: z
+    .string()
+    .max(5000)
+    .refine((value) => !value.includes('\0'), 'The replacement cannot contain null bytes'),
+  path: z.string().min(1).max(1000).optional(),
+  regex: z.boolean().optional().default(false),
+  caseSensitive: z.boolean().optional().default(false),
+});
+
 export const settingsUpdateSchema = z.object({
   workspaceName: trimmedString(1, 80).optional(),
   language: z.enum(LOCALES).optional(),
@@ -281,7 +310,7 @@ export const settingsUpdateSchema = z.object({
   fontSize: z.number().int().min(11).max(20).optional(),
   animations: z.boolean().optional(),
   density: z.enum(['comfortable', 'compact']).optional(),
-  aiLanguage: z.enum(['en', 'ja', 'auto']).optional(),
+  aiLanguage: z.enum(LOCALES).or(z.literal('auto')).optional(),
   defaultMode: chatModeSchema.optional(),
   defaultModelId: z.string().min(1).max(100).nullable().optional(),
   defaultFallbackModelId: z.string().min(1).max(100).nullable().optional(),

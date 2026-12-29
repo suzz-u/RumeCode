@@ -222,7 +222,7 @@ export interface Settings {
   fontSize: number;
   animations: boolean;
   density: 'comfortable' | 'compact';
-  aiLanguage: 'en' | 'ja' | 'auto';
+  aiLanguage: Locale | 'auto';
   defaultMode: AgentMode;
   defaultModelId: string | null;
   defaultFallbackModelId: string | null;
@@ -426,6 +426,39 @@ export interface ProjectInstructionFileDto {
   path: ProjectInstructionFilePath;
   exists: boolean;
   content: string;
+}
+
+export interface SearchReplacePreviewLineDto {
+  line: number;
+  before: string;
+  after: string;
+}
+
+export interface SearchReplacePreviewFileDto {
+  path: string;
+  matchCount: number;
+  lines: SearchReplacePreviewLineDto[];
+}
+
+export interface SearchReplacePreviewDto {
+  files: SearchReplacePreviewFileDto[];
+  matchCount: number;
+  fileCount: number;
+  truncated: boolean;
+}
+
+export interface SearchReplaceFailureDto {
+  path: string;
+  code: string;
+  message: string;
+}
+
+export interface SearchReplaceResultDto {
+  replacedFiles: number;
+  replacements: number;
+  replacedPaths: string[];
+  failures: SearchReplaceFailureDto[];
+  truncated: boolean;
 }
 
 export interface TaskDto {
@@ -632,7 +665,42 @@ export interface UpdateCheckResult {
   publishedAt: string | null;
   notes: string | null;
   assets: UpdateAssetDto[];
+  installMode: UpdateInstallMode;
   error: { code: string; message: string } | null;
+}
+
+export type UpdateInstallMode = 'portable' | 'docker' | 'source';
+
+export interface UpdateApplyResultDto {
+  updatedTo: string;
+  restartRequired: boolean;
+  output: string | null;
+}
+
+export interface PromptTemplateDto {
+  id: string;
+  name: string;
+  content: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface AgentRunHistoryDto {
+  id: string;
+  chatId: string;
+  chatTitle: string;
+  status: string;
+  modelName: string | null;
+  steps: number;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+  durationMs: number;
+  toolCallCount: number;
+  startedAt: number;
+  finishedAt: number | null;
+  errorCode: string | null;
+  errorMessage: string | null;
 }
 
 export type SetupStatusDto = {
@@ -698,6 +766,31 @@ export interface GitCommitDto {
 
 export interface GitCommitMessageDto {
   message: string;
+}
+
+export interface GitCommitFileDto {
+  path: string;
+  change: 'A' | 'M' | 'D' | 'R' | 'T';
+  oldPath?: string;
+}
+
+export interface GitCommitFileContentDto {
+  path: string;
+  content: string;
+  binary: boolean;
+  size: number;
+}
+
+export interface ProviderModelImportResultDto {
+  added: ModelWithProvider[];
+  skipped: string[];
+}
+
+export interface ModelContentDto {
+  path: string;
+  content: string;
+  binary: boolean;
+  size: number;
 }
 
 export interface GitPushResultDto {

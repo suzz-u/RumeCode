@@ -22,6 +22,7 @@ import { useAppSettings } from '@/context/app-settings';
 import { api } from '@/lib/api';
 import { ConfirmDialog } from './confirm-dialog';
 import { ModelFormDialog } from './model-form-dialog';
+import { ModelImportDialog } from './model-import-dialog';
 import { describeApiError } from './provider-form-dialog';
 import { useToast } from './toast';
 
@@ -54,6 +55,7 @@ export function SettingsModelsSection({
   const [deleting, setDeleting] = React.useState<ModelWithProvider | null>(null);
   const [favoriteBusyId, setFavoriteBusyId] = React.useState<string | null>(null);
   const [defaultBusyId, setDefaultBusyId] = React.useState<string | null>(null);
+  const [importOpen, setImportOpen] = React.useState(false);
 
   const filtered = React.useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -126,16 +128,27 @@ export function SettingsModelsSection({
             {t('settings.modelsDescription')}
           </p>
         </div>
-        <Button
-          size="sm"
-          onClick={() => {
-            setEditing(null);
-            setCreating(true);
-          }}
-        >
-          <Plus />
-          {t('models.add')}
-        </Button>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setImportOpen(true)}
+            disabled={providers.length === 0}
+          >
+            <Search />
+            {t('models.autoDetect')}
+          </Button>
+          <Button
+            size="sm"
+            onClick={() => {
+              setEditing(null);
+              setCreating(true);
+            }}
+          >
+            <Plus />
+            {t('models.add')}
+          </Button>
+        </div>
       </div>
 
       <div className="relative">
@@ -304,6 +317,13 @@ export function SettingsModelsSection({
           );
         })}
       </div>
+
+      <ModelImportDialog
+        open={importOpen}
+        onOpenChange={setImportOpen}
+        providers={providers}
+        models={models}
+      />
 
       <ModelFormDialog
         open={creating || Boolean(editing)}

@@ -1,11 +1,13 @@
+import { intlLocale } from '@rumecode/shared';
+
 export function formatNumber(value: number, locale: string): string {
-  return new Intl.NumberFormat(locale === 'ja' ? 'ja-JP' : 'en-US', {
+  return new Intl.NumberFormat(intlLocale(locale), {
     maximumFractionDigits: 0,
   }).format(Number.isFinite(value) ? value : 0);
 }
 
 export function formatCompactNumber(value: number, locale: string): string {
-  return new Intl.NumberFormat(locale === 'ja' ? 'ja-JP' : 'en-US', {
+  return new Intl.NumberFormat(intlLocale(locale), {
     notation: 'compact',
     maximumFractionDigits: 1,
   }).format(Number.isFinite(value) ? value : 0);
@@ -14,7 +16,7 @@ export function formatCompactNumber(value: number, locale: string): string {
 export function formatCost(value: number, locale: string): string {
   const amount = Number.isFinite(value) ? Math.max(0, value) : 0;
   const fraction = amount > 0 && amount < 0.01 ? 4 : 2;
-  return new Intl.NumberFormat(locale === 'ja' ? 'ja-JP' : 'en-US', {
+  return new Intl.NumberFormat(intlLocale(locale), {
     style: 'currency',
     currency: 'USD',
     minimumFractionDigits: 2,
@@ -41,7 +43,7 @@ export function formatDate(
         parts.find((part) => part.type === type)?.value ?? '';
       return `${value('year')}-${value('month')}-${value('day')}`;
     }
-    return new Intl.DateTimeFormat(locale === 'ja' ? 'ja-JP' : 'en-US', {
+    return new Intl.DateTimeFormat(intlLocale(locale), {
       timeZone,
       year: 'numeric',
       month: 'short',
@@ -72,7 +74,7 @@ export function formatDateTime(
   const date = new Date(timestamp);
   if (dateFormat === 'iso') return date.toISOString().replace('T', ' ').slice(0, 19);
   try {
-    return new Intl.DateTimeFormat(locale === 'ja' ? 'ja-JP' : 'en-US', {
+    return new Intl.DateTimeFormat(intlLocale(locale), {
       timeZone,
       ...(dateFormat === 'locale'
         ? { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }
@@ -85,7 +87,7 @@ export function formatDateTime(
 
 export function formatTimeShort(timestamp: number, locale: string, timeZone: string): string {
   try {
-    return new Intl.DateTimeFormat(locale === 'ja' ? 'ja-JP' : 'en-US', {
+    return new Intl.DateTimeFormat(intlLocale(locale), {
       timeZone,
       hour: '2-digit',
       minute: '2-digit',

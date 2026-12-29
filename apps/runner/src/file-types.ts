@@ -68,3 +68,36 @@ export interface SearchContentMatch {
   line: number;
   text: string;
 }
+
+export interface SearchReplacePreviewLine {
+  line: number;
+  before: string;
+  after: string;
+}
+
+export interface SearchReplacePreviewFile {
+  path: string;
+  matchCount: number;
+  lines: SearchReplacePreviewLine[];
+}
+
+export interface SearchReplacePreview {
+  files: SearchReplacePreviewFile[];
+  matchCount: number;
+  fileCount: number;
+  truncated: boolean;
+}
+
+export interface SearchReplaceFailure {
+  path: string;
+  code: string;
+  message: string;
+}
+
+export interface SearchReplaceResult {
+  replacedFiles: number;
+  replacements: number;
+  replacedPaths: string[];
+  failures: SearchReplaceFailure[];
+  truncated: boolean;
+}

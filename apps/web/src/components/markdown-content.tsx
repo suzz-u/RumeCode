@@ -5,7 +5,13 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { CodeBlock } from './code-block';
 
-export function MarkdownContent({ content }: { content: string }) {
+export function MarkdownContent({
+  content,
+  projectId,
+}: {
+  content: string;
+  projectId?: string | null;
+}) {
   return (
     <div className="markdown-body">
       <ReactMarkdown
@@ -23,7 +29,13 @@ export function MarkdownContent({ content }: { content: string }) {
             const match = /language-([\w-]+)/.exec(className ?? '');
             const isBlock = Boolean(match) || text.includes('\n');
             if (!isBlock) return <code>{children}</code>;
-            return <CodeBlock code={text} language={match?.[1] ?? 'text'} />;
+            return (
+              <CodeBlock
+                code={text}
+                language={match?.[1] ?? 'text'}
+                projectId={projectId}
+              />
+            );
           },
           a: ({ href, children }: { href?: string; children?: React.ReactNode }) => (
             <a href={href} target="_blank" rel="noreferrer noopener">

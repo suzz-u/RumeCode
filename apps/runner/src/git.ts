@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { LIMITS } from '@rumecode/shared';
 import { normalizeWorkspacePath } from '@rumecode/security';
 import { RunnerError } from './errors';
 import {
@@ -350,6 +351,143 @@ export async function gitLog(
       return { commits: [] };
     }
     throw error;
+  }
+}
+
+async function runGitBuffer(
+  cwd: string,
+  args: string[],
+  options: { timeoutMs?: number; projectRoot?: string } = {},
+): Promise<Buffer> {
+  return new Promise<Buffer>((resolve, reject) => {
+    execFile(
+      'git',
+      args,
+      {
+        cwd,
+        env: gitEnvironment(options.projectRoot),
+        timeout: options.timeoutMs ?? 60_000,
+        maxBuffer: 8 * 1024 * 1024,
+        encoding: 'buffer',
+      },
+      (error, stdout, stderr) => {
+        if (error) {
+          const failed = error as Error & { stderr?: string | Buffer; stdout?: string | Buffer };
+          const message =
+            outputText(stderr ?? failed.stderr).trim() ||
+            failed.message ||
+            'Git command failed.';
+          reject(
+            new RunnerError(
+              400,
+              'GIT_FAILED',
+              message.replace(/(https?:\/\/)[^\s/@]+@/gi, '$1***@').slice(0, 4000),
+            ),
+          );
+          return;
+        }
+        const output = stdout as unknown;
+        resolve(Buffer.isBuffer(output) ? output : Buffer.from(String(output ?? ''), 'utf8'));
+      },
+    );
+  });
+}
+
+function normalizeGitRef(ref: string | undefined): string {
+  const value = ref?.trim() || 'HEAD';
+  if (!/^(?![.-])[A-Za-z0-9._/@{}~^:+-]{1,200}$/.test(value)) {
+    throw new RunnerError(400, 'INVALID_REF', 'The Git reference is invalid.');
+  }
+  return value;
+}
+
+export interface GitCommitFile {
+  path: string;
+  change: 'A' | 'M' | 'D' | 'R' | 'T';
+  oldPath?: string;
+}
+
+export async function gitCommitFiles(
+  workspaceRoot: string,
+  projectId: string,
+  input: { ref?: string },
+): Promise<{ files: GitCommitFile[]; truncated: boolean }> {
+  const projectRoot = await ensureProjectDirectory(workspaceRoot, validateProjectId(projectId));
+  await requireGitRepository(projectRoot);
+  const ref = normalizeGitRef(input.ref);
+  const result = await runGit(
+    projectRoot,
+    ['diff-tree', '--no-commit-id', '--name-status', '-r', '-M', '--root', ref],
+    { projectRoot },
+  );
+  const files: GitCommitFile[] = [];
+  let truncated = false;
+  for (const rawLine of result.stdout.split('\n')) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const [rawStatus = '', first = '', second = ''] = line.split('\t');
+    const status = rawStatus[0]?.toUpperCase() ?? 'M';
+    const change =
+      status === 'A' || status === 'D' || status === 'R' || status === 'T' ? status : 'M';
+    const pathValue = change === 'R' ? second : first;
+    if (!pathValue) continue;
+    if (files.length >= 500) {
+      truncated = true;
+      break;
+    }
+    files.push({
+      path: pathValue,
+      change,
+      ...(change === 'R' && first ? { oldPath: first } : {}),
+    });
+  }
+  return { files, truncated };
+}
+
+export async function gitReadCommitFile(
+  workspaceRoot: string,
+  projectId: string,
+  input: { ref?: string; path: string },
+): Promise<{ path: string; content: string; binary: boolean; size: number }> {
+  const projectRoot = await ensureProjectDirectory(workspaceRoot, validateProjectId(projectId));
+  await requireGitRepository(projectRoot);
+  const ref = normalizeGitRef(input.ref);
+  const relative = normalizeWorkspacePath(input.path, false);
+  const notFoundPattern = /does not exist|exists on disk, but not in|path '.*' does not exist/i;
+  let buffer: Buffer;
+  try {
+    buffer = await runGitBuffer(projectRoot, ['show', `${ref}:${relative}`], { projectRoot });
+  } catch (error) {
+    if (error instanceof RunnerError && notFoundPattern.test(error.message)) {
+      try {
+        // A file deleted by the commit still exists in its parent commit.
+        buffer = await runGitBuffer(projectRoot, ['show', `${ref}^:${relative}`], {
+          projectRoot,
+        });
+      } catch (parentError) {
+        if (parentError instanceof RunnerError && notFoundPattern.test(parentError.message)) {
+          throw new RunnerError(404, 'COMMIT_FILE_NOT_FOUND', `File not found in commit: ${relative}`);
+        }
+        if (parentError instanceof RunnerError && parentError.code === 'GIT_FAILED') {
+          throw new RunnerError(404, 'COMMIT_FILE_NOT_FOUND', `File not found in commit: ${relative}`);
+        }
+        throw parentError;
+      }
+    } else {
+      throw error;
+    }
+  }
+  if (buffer.length > LIMITS.projectFileMaxBytes) {
+    throw new RunnerError(413, 'FILE_TOO_LARGE', 'The file from this commit is too large.');
+  }
+  if (buffer.includes(0)) {
+    return { path: relative, content: '', binary: true, size: buffer.length };
+  }
+  try {
+    const content = new TextDecoder('utf-8', { fatal: true }).decode(buffer);
+    return { path: relative, content, binary: false, size: buffer.length };
+  } catch {
+    return { path: relative, content: '', binary: true, size: buffer.length };
   }
 }
 

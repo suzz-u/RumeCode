@@ -41,6 +41,7 @@ import {
   APP_REPOSITORY_URL,
   APP_VERSION,
   LIMITS,
+  LOCALE_LABELS,
   LOCALES,
   PERMISSION_DECISIONS,
   type AgentMode,
@@ -118,10 +119,7 @@ const DRAFT_SECTIONS: readonly SettingsSection[] = [
   'terminal',
 ];
 
-const LANGUAGE_LABELS: Record<Locale, string> = {
-  en: 'English',
-  ja: '日本語',
-};
+const LANGUAGE_LABELS: Record<Locale, string> = LOCALE_LABELS;
 
 const MODE_LABEL_KEYS: Record<AgentMode, MessageKey> = {
   ask: 'modes.ask.label',
@@ -1420,7 +1418,20 @@ function AboutSection({
         </a>
       ),
     },
-    { label: t('settings.about.license'), value: 'MIT' },
+    {
+      label: t('settings.about.license'),
+      value: (
+        <a
+          href={`${APP_REPOSITORY_URL}/blob/main/LICENSE`}
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex items-center gap-1 text-accent hover:underline"
+        >
+          RumeCode Restricted License
+          <ExternalLink className="size-3 shrink-0" />
+        </a>
+      ),
+    },
     {
       label: t('settings.about.changelog'),
       value: (

@@ -56,10 +56,16 @@ const SHORTCUT_CATEGORIES: ShortcutCategory[] = [
         keys: ['Mod', 'Shift', 'O'],
       },
       {
+        id: 'palette',
+        labelKey: 'shortcuts.navigation.palette',
+        descriptionKey: 'shortcuts.navigation.paletteHint',
+        keys: ['Mod', 'K'],
+      },
+      {
         id: 'search',
         labelKey: 'shortcuts.navigation.search',
         descriptionKey: 'shortcuts.navigation.searchHint',
-        keys: ['Mod', 'K'],
+        keys: ['/'],
       },
       {
         id: 'settings',

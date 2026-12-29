@@ -1,6 +1,8 @@
 import { eq } from 'drizzle-orm';
 import {
+  LIMITS,
   type ModelWithProvider,
+  type ProviderModelImportResultDto,
   type ProviderRuntimeConfig,
   type Settings,
 } from '@rumecode/shared';
@@ -138,6 +140,76 @@ export class ModelService {
       .where(eq(modelsTable.id, fallbackModelId))
       .get();
     if (!exists) throw new ApiError(400, 'INVALID_FALLBACK', 'The fallback model does not exist.');
+  }
+
+  async importFromProvider(
+    providerId: string,
+    modelIds?: string[],
+  ): Promise<ProviderModelImportResultDto> {
+    this.providers.getSummary(providerId);
+    const discovered = await this.providers.fetchDiscoveredModels(providerId);
+    const existingRows = this.db
+      .select({ modelId: modelsTable.modelId })
+      .from(modelsTable)
+      .where(eq(modelsTable.providerId, providerId))
+      .all();
+    const existing = new Set(existingRows.map((row) => row.modelId));
+    const requested = modelIds && modelIds.length > 0 ? new Set(modelIds) : null;
+    const candidates = discovered.filter(
+      (model) => model.id && (!requested || requested.has(model.id)),
+    );
+    if (requested && candidates.length === 0) {
+      throw new ApiError(
+        400,
+        'NO_MATCHING_MODELS',
+        'None of the selected models were returned by this provider.',
+      );
+    }
+    const skipped = candidates.filter((model) => existing.has(model.id)).map((model) => model.id);
+    const addedIds: string[] = [];
+    const now = Date.now();
+    this.db.transaction((tx) => {
+      for (const info of candidates) {
+        if (existing.has(info.id)) continue;
+        const contextWindow = Math.min(
+          Math.max(info.contextWindow ?? LIMITS.defaultContextWindow, 1024),
+          LIMITS.maxContextWindow,
+        );
+        const maxOutputTokens = Math.min(
+          Math.max(info.maxOutputTokens ?? LIMITS.defaultMaxOutputTokens, 1),
+          contextWindow,
+          LIMITS.maxOutputTokens,
+        );
+        const id = `model_${globalThis.crypto.randomUUID()}`;
+        tx.insert(modelsTable)
+          .values({
+            id,
+            providerId,
+            modelId: info.id.slice(0, 200),
+            displayName: (info.displayName || info.id).slice(0, 200),
+            contextWindow,
+            maxOutputTokens,
+            temperature: 0.7,
+            topP: 1,
+            timeoutMs: 120_000,
+            maxRetries: 2,
+            streaming: true,
+            reasoningEffort: info.reasoningEfforts?.[0] ?? null,
+            toolCalling: info.supportsTools ?? true,
+            vision: info.inputModalities?.includes('image') ?? false,
+            inputPricePerMillion: Math.max(0, info.inputPricePerMillion ?? 0),
+            outputPricePerMillion: Math.max(0, info.outputPricePerMillion ?? 0),
+            fallbackModelId: null,
+            isFavorite: false,
+            createdAt: now,
+            updatedAt: now,
+          })
+          .run();
+        existing.add(info.id);
+        addedIds.push(id);
+      }
+    });
+    return { added: addedIds.map((id) => this.get(id)), skipped };
   }
 
   create(input: ModelInput): ModelWithProvider {

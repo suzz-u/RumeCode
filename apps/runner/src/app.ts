@@ -27,7 +27,7 @@ import {
   writeFile,
 } from './file-write';
 import { applyPatchOperation } from './patch';
-import { searchContent, searchFiles } from './search';
+import { previewReplaceContent, replaceContent, searchContent, searchFiles } from './search';
 import { inspectDependencies } from './dependencies';
 import { detectProjectCommand, type DetectedCommandKind } from './dev';
 import { CommandManager } from './commands';
@@ -42,11 +42,13 @@ import {
   gitBranch,
   gitClone,
   gitCommit,
+  gitCommitFiles,
   gitDiff,
   gitInit,
   gitLog,
   gitPull,
   gitPush,
+  gitReadCommitFile,
   gitShow,
   gitStatus,
   gitUnstage,
@@ -500,6 +502,32 @@ export async function buildRunnerApp(options: BuildRunnerOptions): Promise<Fasti
     });
   });
 
+  app.post('/projects/:projectId/search-replace/preview', async (request) => {
+    const projectId = requireProjectId(request);
+    const input = body(request);
+    return previewReplaceContent(config.workspaceRoot, projectId, {
+      pattern: requiredString(input, 'pattern', 500),
+      replacement: optionalString(input, 'replacement', 5000) ?? '',
+      path: optionalString(input, 'path', 1000),
+      regex: optionalBoolean(input, 'regex', false),
+      caseSensitive: optionalBoolean(input, 'caseSensitive', false),
+      mode: bodyMode(input),
+    });
+  });
+
+  app.post('/projects/:projectId/search-replace', async (request) => {
+    const projectId = requireProjectId(request);
+    const input = body(request);
+    return replaceContent(config.workspaceRoot, projectId, {
+      pattern: requiredString(input, 'pattern', 500),
+      replacement: optionalString(input, 'replacement', 5000) ?? '',
+      path: optionalString(input, 'path', 1000),
+      regex: optionalBoolean(input, 'regex', false),
+      caseSensitive: optionalBoolean(input, 'caseSensitive', false),
+      mode: bodyMode(input),
+    });
+  });
+
   app.get('/projects/:projectId/dependencies', async (request) => {
     const projectId = requireProjectId(request);
     return inspectDependencies(config.workspaceRoot, projectId, queryMode(request));
@@ -589,6 +617,21 @@ export async function buildRunnerApp(options: BuildRunnerOptions): Promise<Fasti
   app.get('/projects/:projectId/git/show', async (request) => {
     const projectId = requireProjectId(request);
     return gitShow(config.workspaceRoot, projectId, { ref: queryString(request, 'ref') });
+  });
+
+  app.get('/projects/:projectId/git/commit-files', async (request) => {
+    const projectId = requireProjectId(request);
+    return gitCommitFiles(config.workspaceRoot, projectId, { ref: queryString(request, 'ref') });
+  });
+
+  app.get('/projects/:projectId/git/commit-file', async (request) => {
+    const projectId = requireProjectId(request);
+    const filePath = queryString(request, 'path');
+    if (!filePath) throw new RunnerError(400, 'INVALID_PATH', 'A file path is required.');
+    return gitReadCommitFile(config.workspaceRoot, projectId, {
+      ref: queryString(request, 'ref'),
+      path: filePath,
+    });
   });
 
   app.post('/projects/:projectId/git/init', async (request) => {

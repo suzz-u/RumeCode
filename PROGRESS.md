@@ -11,6 +11,9 @@ project is built and tested.
   `9ffe8c9` (`pnpm install`, portable script checks, `pnpm typecheck`, `pnpm lint`,
   `pnpm test`, `pnpm build`, local Monaco asset check and the Docker Compose smoke test
   all passed). They could not be run directly in this workspace because it has no shell.
+  Changes after `9ffe8c9` (documentation commit `b7e4530` and the feature batch in the
+  current working tree) have not been verified by CI in this workspace yet; CI
+  verification is required for them.
 - **Lockfile:** `pnpm-lock.yaml` has not been generated or committed yet. Dockerfiles
   and CI still use `pnpm install --no-frozen-lockfile`.
 - **Docker Compose:** the CI smoke test built the images and verified `/health`, the Web
@@ -64,7 +67,10 @@ project is built and tested.
       OpenRouter
 - [x] `@rumecode/agent`: system/summary/title prompts, token estimation, context fitting
       with tool-call grouping, repeated-call and budget checks
-- [x] `@rumecode/i18n`: English and Japanese catalogs with typed message keys
+- [x] `@rumecode/i18n`: English, Japanese, Simplified Chinese (`zh-CN`) and Korean
+      (`ko`) catalogs with typed message keys; Chinese/Korean translations fall back to
+      English for untranslated keys and all catalogs are checked for key/placeholder
+      parity in unit tests
 - [x] `@rumecode/ui`: shadcn-style Radix/Tailwind primitives
 
 ### Runner
@@ -76,6 +82,11 @@ project is built and tested.
 - [x] File tree, text/binary read, raw download, multi-file read, info, atomic write,
       binary upload, exact-match edit, delete, move, copy, mkdir and multi-file patches
 - [x] Filename and content search with result limits and ignore filtering
+- [x] Search-and-replace preview/apply through the same walker, ignore/secret rules and
+       binary-file exclusions as content search: previews grouped matches with
+       before/after lines, counts and truncation, and apply rewrites each changed file
+       atomically while reporting per-file failures honestly (new
+       `tests/unit/search-replace.test.ts` added, not executed here)
 - [x] Dependency detection and command detection
 - [x] Sandboxed commands through `bubblewrap` with timeout, stop, output cap, process
       groups and clean environment; fails with `SANDBOX_UNAVAILABLE` when `bwrap` is
@@ -134,7 +145,8 @@ project is built and tested.
       here)
 - [x] File, search, dependency, git, checkpoint and ZIP routes proxied through runner,
       including authenticated manual `POST /api/projects/:id/git/pull` for fast-forward
-      pulls
+      pulls, and authenticated `POST /api/projects/:id/search/replace/preview` /
+      `POST /api/projects/:id/search/replace` for search-and-replace preview and apply
 - [x] Chat CRUD, messages with `@file`/`@folder`/`@git`/`@terminal`/`@selection`
       context, stop/resume/regenerate, duplicates/branches, export
 - [x] Persistent agent loop: tools, approvals, checkpoints, context summarization,
@@ -173,8 +185,23 @@ project is built and tested.
       staged diffs, redacting provider errors and recording usage
 - [x] Authenticated terminal WebSocket proxy
 - [x] Update check service (`GET /api/updates/check`) using GitHub Releases with an
-      8 second timeout, 10 minute success cache, rate limiting and honest error results
-      (no download or installation from the API)
+      8 second timeout, 10 minute success cache, rate limiting and honest error results;
+      `POST /api/updates/apply` (portable edition only) runs the packaged updater and
+      schedules a launcher restart; the launcher restarts API, runner and Web UI
+      automatically after an update marker is written
+- [x] Saved prompt templates API (`GET/POST /api/prompt-templates`, `DELETE
+      /api/prompt-templates/:id`) backed by the `prompt_templates` table (migration
+      `0004_prompt_templates`), with name/content validation and a unit test
+- [x] Provider model import API (`POST /api/providers/:id/models/import`) that
+      re-fetches the provider model list and adds missing selected models with
+      provider-returned metadata, skipping existing models and rejecting selections
+      that match no provider models
+- [x] Project agent run history API (`GET /api/projects/:id/agent-runs`) listing
+      recent runs with duration, cost, tool-call count and error details
+- [x] Git commit file preview and restore APIs (`GET /api/projects/:id/git/commit-files`,
+      `GET /api/projects/:id/git/commit-file`, `POST /api/projects/:id/git/restore-file`)
+      backed by runner `git diff-tree`/`git show` including deleted files from the
+      parent commit and rejection of binary files for text restore
 
 ### Web UI
 
@@ -186,6 +213,40 @@ project is built and tested.
 - [x] Chat cost limit dialog from the chat menu (set or clear in USD), persistent
       limit/usage strip in the chat view, and localized cost-limit errors
       (new `tests/unit/chat-cost-limit.test.ts` added, not executed here)
+- [x] Chat code-block apply dialog: assistant code blocks in project chats have an
+      "Apply to file" button that opens a 640px dialog to choose an existing project
+      file or enter a new relative path, loads the current file, shows a monospace diff
+      preview with target path and +/- counts, and writes the code block only on
+      confirmation through the authenticated runner-backed file API; path validation
+      and write errors stay in the dialog, new paths are created, and the file tree,
+      file queries and open editor tab refresh after applying
+- [x] Command palette (`Mod+K`/Ctrl+K or the sidebar/mobile header button) with action,
+      settings, chat, project and active-project file search, keyboard navigation and
+      filtering; `/` opens sidebar chat search and the shortcuts dialog documents both
+- [x] Saved prompt templates dialog opened from the composer toolbar: search, insert
+      into the composer (does not send), create with name/content validation, and delete
+      with confirmation
+- [x] Provider model auto-detect dialog in Settings → Models and model selection after a
+      successful provider connection test, with select all/clear, existing-model badges,
+      bulk import and "save and import" for new providers
+- [x] Project info run history dialog showing recent agent runs with started time,
+      status badge, model, duration, cost, tool calls and error details
+- [x] Git history "Restore from commit" dialog with changed-file list, before/after
+      diff preview against the working file, binary-file message, deleted-file support
+      and restore into the worktree (never commits)
+- [x] Startup update banner when GitHub Releases has a newer version, dismissible per
+      version, linking to Settings → About; Settings → About one-click portable update
+      with progress/error states, automatic restart polling and manual reload fallback
+- [x] Simplified Chinese and Korean interface support: locale labels in Settings and the
+      setup wizard, four-language setup language cards, AI response language choices,
+      localized provider/setup errors, Intl formatting for all locales and expanded
+      Chinese/Korean message catalogs with English fallback
+- [x] File search panel replace: content search now has a replacement input and
+      "Replace all" action that opens a 720px confirmation dialog with match/file counts
+      and per-file before/after lines from the preview API. Confirming rewrites matched
+      files through the authenticated runner API, follows the secret/ignore and binary
+      rules of content search, reports failed files and truncation honestly, and
+      refreshes the file tree, search results and open editors after applying
 - [x] Composer with mentions, slash commands, file/image attachments and selection context
 - [x] Chat list (search, favorites, pin/rename/duplicate/branch/export/delete)
 - [x] Projects panel (create, clone, ZIP import via button or drag/drop, favorites)
@@ -259,7 +320,9 @@ project is built and tested.
       and status bar indicator show the month's spend and percentage with a warning at
       80% and a limit-reached state at 100%, a note that estimated costs are included,
       and nothing when no budget is set
-- [x] English/Japanese UI, dark default with light/system themes, local fonts
+- [x] English, Japanese, Simplified Chinese and Korean UI, dark default with
+      light/system themes, local fonts (Chinese/Korean translations are partial and
+      fall back to English for untranslated keys)
 - [x] Dark default and persisted theme/font/density/panel preferences
 
 ### Portable edition and updates
@@ -280,7 +343,8 @@ project is built and tested.
 
 ### Repository files
 
-- [x] `README.md` (Japanese), `README.en.md` (English), `LICENSE` (MIT), `CHANGELOG.md`
+- [x] `README.md` (Japanese), `README.en.md` (English), `LICENSE` (RumeCode Restricted
+      License with historical MIT notice), `CHANGELOG.md`
 - [x] `ARCHITECTURE.md`, `SECURITY.md`, `CONTRIBUTING.md`, `AGENTS.md`, `ROADMAP.md`
 - [x] `docs/en` and `docs/ja` guides (setup, configuration, providers, security, portable)
 - [x] `examples` acceptance prompt
@@ -353,6 +417,15 @@ project is built and tested.
   dashboard/export routes, previous/next controls and period range display, and
   `tests/unit/usage-period.test.ts`) has not been executed in this workspace (no shell);
   typecheck/build and browser-level period switching remain to be verified.
+- Applying chat code blocks to files (code-block apply button, apply/preview dialog,
+  diff preview helper and `tests/unit/text-diff.test.ts`) has not been executed in this
+  workspace (no shell); typecheck/build and a live apply/preview round-trip remain to be
+  verified.
+- Search-and-replace preview/apply (runner search helpers, authenticated API routes,
+  search panel replacement input, confirmation dialog and `tests/unit/search-replace.test.ts`)
+  has not been executed in this workspace (no shell); typecheck/build and a live
+  preview/apply round-trip across matched, ignored, binary and failing files remain to be
+  verified.
 - Playwright E2E tests/configuration do not exist yet, although the root `test:e2e`
   script is present.
 - No screenshots yet.
@@ -400,10 +473,22 @@ project is built and tested.
   Compose with Linux containers for full execution there.
 - Update checks only work against a public GitHub repository (no token is sent). The
   `v0.1.0-alpha` release is published on `suzz-u/RumeCode`, so update checks can find it.
-- In-app update checks never download or install anything. Updating a packaged
-  portable release requires stopping RumeCode and running `start.sh --update` /
-  `start.cmd --update`; source checkouts and Docker use `git pull`. The updater keeps
-  `data/` and warns (rather than failing) when a release has no `SHA256SUMS.txt`.
+- In-app update checks never download or install anything automatically until you press
+  "Update now" in Settings → About on the portable edition. One-click in-app updates
+  are only available for the packaged portable edition; Docker Compose and source
+  checkouts show `git pull` / `docker compose up -d --build` instructions. The portable
+  launcher restarts services automatically after an in-app update, but this restart flow
+  has not been exercised end-to-end on Linux/macOS/Windows yet, and Windows file locking
+  or older portable layouts may still require a manual `start.sh --update` /
+  `start.cmd --update` and restart. The updater keeps `data/` and warns (rather than
+  failing) when a release has no `SHA256SUMS.txt`.
+- New roadmap features in the current working tree (command palette, prompt templates,
+  agent run history, git restore from commit, provider model auto-detect/import,
+  Chinese/Korean catalogs, startup update banner, portable in-app update/restart and
+  setup wizard localization) plus the new unit tests
+  (`tests/unit/prompt-templates.test.ts`, `tests/unit/locales.test.ts`,
+  `tests/unit/updates-apply.test.ts`) have not been verified by CI or run in a browser
+  yet; the next step is to pass CI typecheck/lint/test/build and exercise the dialogs.
 - The Release workflow published its first real release (`v0.1.0-alpha`), but the
   portable updater's `--update` flow has not been tested end-to-end with two real GitHub
   releases yet.

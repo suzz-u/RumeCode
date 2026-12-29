@@ -30,6 +30,8 @@ export interface ApiConfig {
   sessionDays: number;
   uploadDir: string;
   updateRepository: string;
+  installMode: 'portable' | 'docker' | 'source';
+  portableRoot: string | null;
 }
 
 export interface RunnerConfig {
@@ -41,6 +43,12 @@ export interface RunnerConfig {
   tokenFile: string;
   terminalShell: string;
   maxTerminalSessions: number;
+}
+
+function installMode(): 'portable' | 'docker' | 'source' {
+  const value = (process.env.RUMECODE_INSTALL_MODE ?? '').trim().toLowerCase();
+  if (value === 'portable' || value === 'docker' || value === 'source') return value;
+  return process.env.RUMECODE_PORTABLE_ROOT ? 'portable' : 'source';
 }
 
 function nodeEnv(): 'development' | 'production' | 'test' {
@@ -75,6 +83,10 @@ export function loadApiConfig(): ApiConfig {
       process.env.RUMECODE_UPDATE_REPOSITORY,
       APP_REPOSITORY_URL.replace(/^https?:\/\/github\.com\//i, '').replace(/\/+$/, ''),
     ),
+    installMode: installMode(),
+    portableRoot: process.env.RUMECODE_PORTABLE_ROOT
+      ? path.resolve(process.env.RUMECODE_PORTABLE_ROOT)
+      : null,
   };
 }
 

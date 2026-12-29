@@ -43,6 +43,7 @@ import { useToast } from './toast';
 import { TextPromptDialog } from './text-prompt-dialog';
 import { ConfirmDialog } from './confirm-dialog';
 import { IgnoreFilesDialog } from './ignore-files-dialog';
+import { SearchReplaceDialog } from './search-replace-dialog';
 
 function joinPath(directory: string, name: string): string {
   const clean = name.trim().replace(/^\/+|\/+$/g, '');
@@ -765,11 +766,14 @@ function FileSearchPanel({
   const { t } = useAppSettings();
   const openRightTab = useUiStore((state) => state.openRightTab);
   const [query, setQuery] = React.useState('');
+  const [replacement, setReplacement] = React.useState('');
+  const [replaceOpen, setReplaceOpen] = React.useState(false);
   const [mode, setMode] = React.useState<'files' | 'content'>('files');
   const [regex, setRegex] = React.useState(false);
   const [caseSensitive, setCaseSensitive] = React.useState(false);
   const debounced = useDebouncedValue(query, 300);
   const enabled = debounced.trim().length > 0;
+  const canReplace = mode === 'content' && query.trim().length > 0;
 
   const filesQuery = useQuery({
     queryKey: ['search-files', projectId, debounced],
@@ -845,6 +849,27 @@ function FileSearchPanel({
           </>
         ) : null}
       </div>
+      {mode === 'content' ? (
+        <div className="mt-1.5 flex items-center gap-1.5">
+          <Input
+            value={replacement}
+            onChange={(event) => setReplacement(event.target.value)}
+            placeholder={t('searchReplace.replacePlaceholder')}
+            className="h-7 font-mono text-xs"
+            spellCheck={false}
+            autoComplete="off"
+          />
+          <Button
+            size="sm"
+            variant="secondary"
+            className="h-7 shrink-0 px-2 text-[10px]"
+            onClick={() => setReplaceOpen(true)}
+            disabled={!canReplace}
+          >
+            {t('editor.replaceAll')}
+          </Button>
+        </div>
+      ) : null}
       {enabled ? (
         <div className="mt-2 max-h-48 overflow-y-auto rounded-md border border-border">
           {mode === 'files' && filesQuery.isFetching ? (
@@ -890,6 +915,15 @@ function FileSearchPanel({
           {mode === 'files' ? t('files.title') : t('tools.search_content')}
         </Badge>
       </div>
+      <SearchReplaceDialog
+        open={replaceOpen}
+        onOpenChange={setReplaceOpen}
+        projectId={projectId}
+        pattern={query}
+        replacement={replacement}
+        regex={regex}
+        caseSensitive={caseSensitive}
+      />
     </div>
   );
 }

@@ -36,8 +36,15 @@ export const PROVIDER_PRESET_IDS = [
 ] as const;
 export type ProviderPresetId = (typeof PROVIDER_PRESET_IDS)[number];
 
-export const LOCALES = ['en', 'ja'] as const;
+export const LOCALES = ['en', 'ja', 'zh-CN', 'ko'] as const;
 export type Locale = (typeof LOCALES)[number];
+
+export const LOCALE_LABELS: Record<Locale, string> = {
+  en: 'English',
+  ja: '日本語',
+  'zh-CN': '简体中文',
+  ko: '한국어',
+};
 
 export const THEMES = ['dark', 'light', 'system'] as const;
 export type ThemePreference = (typeof THEMES)[number];

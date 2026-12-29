@@ -27,6 +27,7 @@ export function ChatMessageItem({
   message,
   toolCalls,
   chatId,
+  projectId,
   isLastAssistant,
   onRegenerate,
   regenerating,
@@ -34,6 +35,7 @@ export function ChatMessageItem({
   message: MessageDto;
   toolCalls: ToolCallDto[];
   chatId: string;
+  projectId?: string | null;
   isLastAssistant: boolean;
   onRegenerate: () => void;
   regenerating: boolean;
@@ -192,7 +194,7 @@ export function ChatMessageItem({
 
           {message.content ? (
             <div className="mt-2">
-              <MarkdownContent content={message.content} />
+              <MarkdownContent content={message.content} projectId={projectId} />
               {isStreaming ? (
                 <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse bg-accent align-text-bottom" />
               ) : null}

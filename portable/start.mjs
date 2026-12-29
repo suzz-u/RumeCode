@@ -33,6 +33,7 @@ const currentVersion = readCurrentVersion(layout);
 const children = [];
 let shuttingDown = false;
 let shutdownCode = 0;
+let dataDirForRestart = null;
 
 function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -431,6 +432,76 @@ function stopAll(code) {
   }
 }
 
+function restartAll() {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(
+    tr(
+      'Update installed. Restarting RumeCode…',
+      'アップデートを適用しました。RumeCode を再起動しています…',
+    ),
+  );
+  for (const entry of children) killEntry(entry, 'SIGTERM');
+  const remaining = children.filter((entry) => entry.child.exitCode === null);
+  let launched = false;
+  const launch = () => {
+    if (launched) return;
+    launched = true;
+    try {
+      const child = spawn(process.execPath, process.argv.slice(1), {
+        cwd: process.cwd(),
+        env: process.env,
+        stdio: 'inherit',
+        windowsHide: true,
+      });
+      child.on('error', (error) => {
+        console.error(
+          tr(
+            `Could not restart RumeCode: ${error.message}. Start it again with start.sh (Windows: start.cmd).`,
+            `RumeCode を再起動できませんでした: ${error.message}。start.sh（Windows: start.cmd）で起動し直してください。`,
+          ),
+        );
+        process.exit(1);
+      });
+      child.on('spawn', () => process.exit(0));
+    } catch (error) {
+      console.error(
+        tr(
+          `Could not restart RumeCode: ${error instanceof Error ? error.message : String(error)}`,
+          `RumeCode を再起動できませんでした: ${error instanceof Error ? error.message : String(error)}`,
+        ),
+      );
+      process.exit(1);
+    }
+  };
+  if (remaining.length === 0) {
+    launch();
+    return;
+  }
+  let pending = remaining.length;
+  const forceTimer = setTimeout(() => {
+    for (const entry of remaining) {
+      if (entry.child.exitCode !== null) continue;
+      killEntry(entry, 'SIGKILL');
+    }
+    launch();
+  }, 5000);
+  for (const entry of remaining) {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      pending -= 1;
+      if (pending === 0) {
+        clearTimeout(forceTimer);
+        launch();
+      }
+    };
+    entry.child.once('exit', finish);
+    if (entry.child.exitCode !== null) finish();
+  }
+}
+
 function startService(name, cwd, args, env, logsDir) {
   console.log(tr(`[${name}] starting…`, `[${name}] 起動中…`));
   const isWindows = process.platform === 'win32';
@@ -490,6 +561,18 @@ function startService(name, cwd, args, env, logsDir) {
       // Best effort.
     }
     if (shuttingDown) return;
+    if (entry.name === 'api' && code === 75 && dataDirForRestart) {
+      const marker = path.join(dataDirForRestart, '.restart-requested');
+      if (fsSync.existsSync(marker)) {
+        try {
+          fsSync.rmSync(marker);
+        } catch {
+          // The marker is removed again by the next restart if this fails.
+        }
+        restartAll();
+        return;
+      }
+    }
     const reason = signal ? `signal ${signal}` : `exit code ${code}`;
     console.error(
       tr(
@@ -627,6 +710,12 @@ async function main() {
     options.dataDir ?? process.env.RUMECODE_PORTABLE_DATA_DIR ?? layout.dataDir,
   );
   const dirs = await prepareDataDir(dataDir);
+  dataDirForRestart = dataDir;
+  try {
+    fsSync.rmSync(path.join(dataDir, '.restart-requested'), { force: true });
+  } catch {
+    // Stale restart markers are harmless.
+  }
   ensureDependencies(appRoot);
   ensureWebAssets(appRoot);
 
@@ -682,6 +771,10 @@ async function main() {
     RUMECODE_SESSION_DAYS: baseEnv.RUMECODE_SESSION_DAYS ?? '30',
     RUMECODE_UPLOAD_DIR: dirs.uploads,
     RUMECODE_UPDATE_REPOSITORY: repository,
+    RUMECODE_INSTALL_MODE: layout.mode === 'packaged' ? 'portable' : 'source',
+    ...(layout.mode === 'packaged'
+      ? { RUMECODE_PORTABLE_ROOT: layout.portableRoot }
+      : {}),
   };
   const runnerEnv = {
     ...baseEnv,

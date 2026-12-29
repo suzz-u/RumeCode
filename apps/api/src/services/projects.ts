@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import {
   AGENTS_FILE,
   LIMITS,
@@ -11,6 +11,7 @@ import {
   permissionsFromSettings,
   slugify,
   type AgentMode,
+  type AgentRunHistoryDto,
   type PermissionMap,
   type ProjectDto,
   type ProjectIgnoreFileDto,
@@ -28,9 +29,12 @@ import {
   serializeProjectPermissionsFile,
 } from '@rumecode/permissions';
 import {
+  agentRuns as agentRunsTable,
+  chats as chatsTable,
   models as modelsTable,
   projects as projectsTable,
   projectSettings as projectSettingsTable,
+  toolCalls as toolCallsTable,
   type RumeDatabase,
 } from '@rumecode/database';
 import { ApiError, notFound } from '../lib/errors';
@@ -475,6 +479,71 @@ export class ProjectService {
       overwrite: true,
     });
     return { path: input.path, exists: true, content: input.content };
+  }
+
+  async listAgentRuns(projectId: string, limit = 50): Promise<AgentRunHistoryDto[]> {
+    this.get(projectId);
+    const capped = Math.min(Math.max(Math.floor(limit), 1), 200);
+    const rows = this.db
+      .select({ run: agentRunsTable, chatTitle: chatsTable.title })
+      .from(agentRunsTable)
+      .innerJoin(chatsTable, eq(agentRunsTable.chatId, chatsTable.id))
+      .where(eq(chatsTable.projectId, projectId))
+      .orderBy(desc(agentRunsTable.startedAt))
+      .limit(capped)
+      .all();
+    if (rows.length === 0) return [];
+    const chatIds = [...new Set(rows.map((row) => row.run.chatId))];
+    const toolRows = this.db
+      .select({ chatId: toolCallsTable.chatId, createdAt: toolCallsTable.createdAt })
+      .from(toolCallsTable)
+      .where(inArray(toolCallsTable.chatId, chatIds))
+      .all();
+    const toolsByChat = new Map<string, number[]>();
+    for (const tool of toolRows) {
+      const list = toolsByChat.get(tool.chatId) ?? [];
+      list.push(tool.createdAt);
+      toolsByChat.set(tool.chatId, list);
+    }
+    const runsByChat = new Map<string, typeof rows>();
+    for (const row of rows) {
+      const list = runsByChat.get(row.run.chatId) ?? [];
+      list.push(row);
+      runsByChat.set(row.run.chatId, list);
+    }
+    const now = Date.now();
+    return rows.map((row) => {
+      const run = row.run;
+      const chatRuns = runsByChat.get(run.chatId) ?? [];
+      const olderIndex = chatRuns.findIndex((entry) => entry.run.id === run.id);
+      const newerRun = olderIndex > 0 ? chatRuns[olderIndex - 1]?.run : null;
+      const upperBound = newerRun ? newerRun.startedAt : Number.MAX_SAFE_INTEGER;
+      const toolCallCount = (toolsByChat.get(run.chatId) ?? []).filter(
+        (createdAt) => createdAt >= run.startedAt && createdAt < upperBound,
+      ).length;
+      const durationMs =
+        run.finishedAt !== null
+          ? run.activeMs
+          : run.activeMs +
+            (run.segmentStartedAt !== null ? Math.max(0, now - run.segmentStartedAt) : 0);
+      return {
+        id: run.id,
+        chatId: run.chatId,
+        chatTitle: row.chatTitle,
+        status: run.status,
+        modelName: null,
+        steps: run.steps,
+        inputTokens: run.inputTokens,
+        outputTokens: run.outputTokens,
+        costUsd: run.costUsd,
+        durationMs,
+        toolCallCount,
+        startedAt: run.startedAt,
+        finishedAt: run.finishedAt,
+        errorCode: run.errorCode,
+        errorMessage: run.errorMessage,
+      };
+    });
   }
 
   async getContext(projectId: string): Promise<ProjectContextInfo> {

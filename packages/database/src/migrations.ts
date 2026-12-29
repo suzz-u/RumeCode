@@ -232,4 +232,17 @@ ALTER TABLE checkpoints ADD COLUMN total_bytes INTEGER;
     id: '0003_chat_cost_limit',
     sql: 'ALTER TABLE chats ADD COLUMN max_cost_usd REAL;',
   },
+  {
+    id: '0004_prompt_templates',
+    sql: `
+CREATE TABLE IF NOT EXISTS prompt_templates (
+  id TEXT PRIMARY KEY NOT NULL,
+  name TEXT NOT NULL,
+  content TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS prompt_templates_name_idx ON prompt_templates (name);
+`.trim(),
+  },
 ];

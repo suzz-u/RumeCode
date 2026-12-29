@@ -111,6 +111,12 @@ export async function registerSystemRoutes(
     },
   );
 
+  app.post(
+    '/api/updates/apply',
+    { config: { rateLimit: { max: 3, timeWindow: '1 minute' } } },
+    async () => context.updates.apply(),
+  );
+
   app.patch('/api/settings', async (request) => {
     const input = parseBody(request, settingsUpdateSchema);
     validateSettingsTimezone(input);

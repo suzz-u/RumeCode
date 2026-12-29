@@ -4,6 +4,7 @@ import * as React from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  Download,
   ExternalLink,
   Loader2,
   RefreshCw,
@@ -12,12 +13,14 @@ import { Badge, Button } from '@rumecode/ui';
 import {
   APP_VERSION,
   formatBytes,
+  type UpdateApplyResultDto,
   type UpdateCheckResult,
 } from '@rumecode/shared';
 import type { MessageKey } from '@rumecode/i18n';
 import { useAppSettings } from '@/context/app-settings';
 import { api } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
+import { describeApiError } from './provider-form-dialog';
 
 function updateErrorKey(code: string): MessageKey | null {
   if (code === 'RELEASE_NOT_FOUND') return 'settings.about.updateNoRelease';
@@ -31,7 +34,60 @@ export function UpdateCheckCard() {
   const [result, setResult] = React.useState<UpdateCheckResult | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [requestError, setRequestError] = React.useState<string | null>(null);
+  const [applying, setApplying] = React.useState(false);
+  const [applyError, setApplyError] = React.useState<string | null>(null);
+  const [applyResult, setApplyResult] = React.useState<UpdateApplyResultDto | null>(null);
+  const [restartingTimedOut, setRestartingTimedOut] = React.useState(false);
   const startedRef = React.useRef(false);
+
+  React.useEffect(() => {
+    if (!applyResult) return;
+    let cancelled = false;
+    let timer: number | undefined;
+    let sawDown = false;
+    let attempts = 0;
+    const poll = async () => {
+      if (cancelled) return;
+      attempts += 1;
+      try {
+        const response = await fetch('/api/setup/status', { cache: 'no-store' });
+        if (response.ok) {
+          if (sawDown || attempts > 20) {
+            window.location.reload();
+            return;
+          }
+        } else {
+          sawDown = true;
+        }
+      } catch {
+        sawDown = true;
+      }
+      if (attempts >= 90) {
+        setRestartingTimedOut(true);
+        return;
+      }
+      timer = window.setTimeout(() => void poll(), 1000);
+    };
+    timer = window.setTimeout(() => void poll(), 2000);
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [applyResult]);
+
+  const applyUpdate = async () => {
+    if (applying || applyResult) return;
+    setApplying(true);
+    setApplyError(null);
+    try {
+      const next = await api.applyUpdate();
+      setApplyResult(next);
+    } catch (error) {
+      setApplyError(describeApiError(error, t));
+    } finally {
+      setApplying(false);
+    }
+  };
 
   const run = React.useCallback(async (force: boolean) => {
     setLoading(true);
@@ -190,10 +246,76 @@ export function UpdateCheckCard() {
                 </div>
               </div>
             ) : null}
+            {result.installMode === 'portable' ? (
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    size="sm"
+                    className="h-7"
+                    onClick={() => void applyUpdate()}
+                    disabled={applying || Boolean(applyResult)}
+                  >
+                    {applying ? <Loader2 className="animate-spin" /> : <Download />}
+                    {applying
+                      ? t('settings.about.updateApplying')
+                      : t('settings.about.updateApply')}
+                  </Button>
+                  <span className="text-[10px] text-muted">
+                    {t('settings.about.updateRestartAuto')}
+                  </span>
+                </div>
+                {applyError ? (
+                  <div className="flex items-start gap-1.5 rounded-md border border-destructive/30 bg-destructive/5 px-2.5 py-2 text-[11px] text-destructive">
+                    <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                    <span className="min-w-0 break-words">
+                      {t('settings.about.updateApplyFailed')} — {applyError}
+                    </span>
+                  </div>
+                ) : null}
+                {applyResult ? (
+                  <div className="rounded-md border border-success/30 bg-success/5 px-2.5 py-2 text-[11px] text-success">
+                    <p className="font-medium">
+                      {t('settings.about.updateApplied', {
+                        version: applyResult.updatedTo,
+                      })}
+                    </p>
+                    {restartingTimedOut ? (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-2 text-muted">
+                        <span>{t('settings.about.updateRestarting')}</span>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-6 px-2 text-[10px]"
+                          onClick={() => window.location.reload()}
+                        >
+                          <RefreshCw />
+                          {t('settings.about.updateReload')}
+                        </Button>
+                      </div>
+                    ) : (
+                      <p className="mt-0.5 flex items-center gap-1.5 text-muted">
+                        <Loader2 className="size-3 animate-spin" />
+                        {t('settings.about.updateRestarting')}
+                      </p>
+                    )}
+                  </div>
+                ) : null}
+              </div>
+            ) : (
+              <p className="rounded-md border border-border bg-surface px-2.5 py-2 text-[10px] leading-4 text-muted">
+                {t('settings.about.updatePortableOnly')}
+              </p>
+            )}
             <div className="space-y-1 border-t border-border pt-2 text-[10px] leading-4 text-muted">
-              <p>{t('settings.about.updateHowToDocker')}</p>
-              <p>{t('settings.about.updateHowToPortable')}</p>
-              <p>{t('settings.about.updateHowToSource')}</p>
+              {result.installMode === 'docker' ? (
+                <p>{t('settings.about.updateHowToDocker')}</p>
+              ) : null}
+              {result.installMode === 'source' ? (
+                <p>{t('settings.about.updateHowToSource')}</p>
+              ) : null}
+              {result.installMode === 'portable' ? (
+                <p>{t('settings.about.updateHowToPortable')}</p>
+              ) : null}
             </div>
           </div>
         ) : null}

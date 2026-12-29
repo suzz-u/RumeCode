@@ -7,6 +7,7 @@ import {
   Download,
   EyeOff,
   FileText,
+  History,
   Info,
   Loader2,
   Plus,
@@ -54,6 +55,7 @@ import { ConfirmDialog } from './confirm-dialog';
 import { TextPromptDialog } from './text-prompt-dialog';
 import { IgnoreFilesDialog } from './ignore-files-dialog';
 import { InstructionFilesDialog } from './instruction-files-dialog';
+import { AgentRunsDialog } from './agent-runs-dialog';
 
 const MODE_LABEL_KEYS = {
   ask: 'modes.ask.label',
@@ -148,6 +150,7 @@ export function ProjectInfoPanel() {
   const [deleteOpen, setDeleteOpen] = React.useState(false);
   const [ignoreFilesOpen, setIgnoreFilesOpen] = React.useState(false);
   const [instructionFilesOpen, setInstructionFilesOpen] = React.useState(false);
+  const [agentRunsOpen, setAgentRunsOpen] = React.useState(false);
 
   const projectQuery = useQuery({
     queryKey: ['project', projectId],
@@ -663,6 +666,10 @@ export function ProjectInfoPanel() {
             <EyeOff />
             {t('ignoreFiles.open')}
           </Button>
+          <Button variant="outline" size="sm" onClick={() => setAgentRunsOpen(true)}>
+            <History />
+            {t('agentHistory.open')}
+          </Button>
           <Button variant="outline" size="sm" onClick={() => setInstructionFilesOpen(true)}>
             <FileText />
             {t('instructionFiles.open')}
@@ -895,6 +902,11 @@ export function ProjectInfoPanel() {
       <InstructionFilesDialog
         open={instructionFilesOpen}
         onOpenChange={setInstructionFilesOpen}
+        projectId={projectId}
+      />
+      <AgentRunsDialog
+        open={agentRunsOpen}
+        onOpenChange={setAgentRunsOpen}
         projectId={projectId}
       />
       <ConfirmDialog

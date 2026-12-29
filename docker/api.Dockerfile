@@ -18,6 +18,7 @@ RUN pnpm install --no-frozen-lockfile \
 USER node
 
 ENV NODE_ENV=production
+ENV RUMECODE_INSTALL_MODE=docker
 ENV RUMECODE_API_PORT=18081
 
 EXPOSE 18081

@@ -4,6 +4,7 @@ import * as React from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
 import {
+  Command,
   Keyboard,
   Loader2,
   Menu,
@@ -21,6 +22,7 @@ import { api } from '@/lib/api';
 import { useUiStore } from '@/store/ui';
 import { BottomPanel } from './bottom-panel';
 import { ChatPanel } from './chat-panel';
+import { CommandPalette } from './command-palette';
 import { RightPanel } from './right-panel';
 import { Sidebar } from './sidebar';
 import { StatusBar } from './status-bar';
@@ -29,11 +31,18 @@ import {
   isSettingsSection,
   type SettingsSection,
 } from './settings-dialog';
+import { UpdateBanner } from './update-banner';
 import { UsageDialog } from './usage-dialog';
 import { ShortcutsDialog } from './shortcuts-dialog';
 import { useToast } from './toast';
 
-function CollapsedSidebarRail({ onOpenShortcuts }: { onOpenShortcuts: () => void }) {
+function CollapsedSidebarRail({
+  onOpenShortcuts,
+  onOpenPalette,
+}: {
+  onOpenShortcuts: () => void;
+  onOpenPalette: () => void;
+}) {
   const { t } = useAppSettings();
   const setSidebarVisible = useUiStore((state) => state.setSidebarVisible);
   return (
@@ -50,6 +59,17 @@ function CollapsedSidebarRail({ onOpenShortcuts }: { onOpenShortcuts: () => void
           aria-label={t('sidebar.expand')}
         >
           <PanelLeftOpen />
+        </Button>
+      </Tooltip>
+      <Tooltip content={t('commandPalette.open')}>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="size-7"
+          onClick={onOpenPalette}
+          aria-label={t('commandPalette.open')}
+        >
+          <Command />
         </Button>
       </Tooltip>
       <Tooltip content={t('shortcuts.open')}>
@@ -71,10 +91,12 @@ function MobileTopBar({
   creatingChat,
   onNewChat,
   onOpenShortcuts,
+  onOpenPalette,
 }: {
   creatingChat: boolean;
   onNewChat: () => void;
   onOpenShortcuts: () => void;
+  onOpenPalette: () => void;
 }) {
   const { t, settings } = useAppSettings();
   const setMobileSidebarOpen = useUiStore((state) => state.setMobileSidebarOpen);
@@ -108,6 +130,16 @@ function MobileTopBar({
           </span>
         </span>
       </div>
+      <Tooltip content={t('commandPalette.open')}>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          onClick={onOpenPalette}
+          aria-label={t('commandPalette.open')}
+        >
+          <Command />
+        </Button>
+      </Tooltip>
       <Tooltip content={t('shortcuts.open')}>
         <Button
           variant="ghost"
@@ -191,6 +223,7 @@ export function AppShell({
   const [settingsSection, setSettingsSection] = React.useState<SettingsSection>('general');
   const [usageOpen, setUsageOpen] = React.useState(false);
   const [shortcutsOpen, setShortcutsOpen] = React.useState(false);
+  const [paletteOpen, setPaletteOpen] = React.useState(false);
   const [creatingChat, setCreatingChat] = React.useState(false);
 
   const openSettings = React.useCallback((section?: string) => {
@@ -201,6 +234,7 @@ export function AppShell({
 
   const openUsage = React.useCallback(() => setUsageOpen(true), []);
   const openShortcuts = React.useCallback(() => setShortcutsOpen(true), []);
+  const openPalette = React.useCallback(() => setPaletteOpen(true), []);
   const closeMobileSidebar = React.useCallback(
     () => setMobileSidebarOpen(false),
     [setMobileSidebarOpen],
@@ -243,11 +277,26 @@ export function AppShell({
       if (event.defaultPrevented || event.isComposing || event.repeat) return;
       const target = event.target instanceof HTMLElement ? event.target : null;
       if (target?.closest('.xterm')) return;
-      if (settingsOpen || usageOpen || shortcutsOpen) return;
+      if (settingsOpen || usageOpen || shortcutsOpen || paletteOpen) return;
       if (event.key === '?' && !event.metaKey && !event.ctrlKey && !event.altKey) {
         if (isEditableTarget(target)) return;
         event.preventDefault();
         setShortcutsOpen(true);
+        return;
+      }
+      if (
+        event.key === '/' &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.shiftKey
+      ) {
+        if (isEditableTarget(target)) return;
+        event.preventDefault();
+        setSidebarVisible(true);
+        if (isMobile) setMobileSidebarOpen(true);
+        setSidebarView('search');
+        focusSearch();
         return;
       }
       if (!event.metaKey && !event.ctrlKey) return;
@@ -261,10 +310,7 @@ export function AppShell({
       if (event.shiftKey) return;
       if (key === 'k') {
         event.preventDefault();
-        setSidebarVisible(true);
-        if (isMobile) setMobileSidebarOpen(true);
-        setSidebarView('search');
-        focusSearch();
+        setPaletteOpen(true);
         return;
       }
       if (key === ',' || event.code === 'Comma') {
@@ -293,6 +339,7 @@ export function AppShell({
     mobileSidebarOpen,
     newChat,
     openSettings,
+    paletteOpen,
     setBottomVisible,
     setMobileSidebarOpen,
     setSidebarView,
@@ -381,6 +428,14 @@ export function AppShell({
       />
       <UsageDialog open={usageOpen} onOpenChange={setUsageOpen} />
       <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
+      <CommandPalette
+        open={paletteOpen}
+        onOpenChange={setPaletteOpen}
+        onNewChat={() => void newChat()}
+        onOpenSettings={openSettings}
+        onOpenUsage={openUsage}
+        onOpenShortcuts={openShortcuts}
+      />
     </>
   );
 
@@ -391,7 +446,9 @@ export function AppShell({
           creatingChat={creatingChat}
           onNewChat={() => void newChat()}
           onOpenShortcuts={openShortcuts}
+          onOpenPalette={openPalette}
         />
+        <UpdateBanner onOpenDetails={() => openSettings('about')} />
         <div className="flex min-h-0 flex-1 flex-col">{chat}</div>
         <StatusBar isMobile />
 
@@ -410,6 +467,7 @@ export function AppShell({
                 onOpenSettings={openSettings}
                 onOpenUsage={openUsage}
                 onOpenShortcuts={openShortcuts}
+                onOpenPalette={openPalette}
                 isMobile
                 onCloseMobile={closeMobileSidebar}
               />
@@ -444,6 +502,7 @@ export function AppShell({
 
   return (
     <div className="flex h-dvh min-h-0 flex-col overflow-hidden bg-background text-foreground">
+      <UpdateBanner onOpenDetails={() => openSettings('about')} />
       <div className="flex min-h-0 flex-1">
         {sidebarVisible ? (
           <PanelGroup
@@ -463,6 +522,7 @@ export function AppShell({
                 onOpenSettings={openSettings}
                 onOpenUsage={openUsage}
                 onOpenShortcuts={openShortcuts}
+                onOpenPalette={openPalette}
                 isMobile={false}
                 onCloseMobile={closeMobileSidebar}
               />
@@ -474,7 +534,10 @@ export function AppShell({
           </PanelGroup>
         ) : (
           <>
-            <CollapsedSidebarRail onOpenShortcuts={openShortcuts} />
+            <CollapsedSidebarRail
+              onOpenShortcuts={openShortcuts}
+              onOpenPalette={openPalette}
+            />
             <div className="flex min-h-0 min-w-0 flex-1">{mainColumn}</div>
           </>
         )}

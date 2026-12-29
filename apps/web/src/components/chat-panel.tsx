@@ -817,6 +817,7 @@ export function ChatPanel({
                 message={message}
                 toolCalls={chat.toolCalls.filter((toolCall) => toolCall.messageId === message.id)}
                 chatId={activeChatId}
+                projectId={chat.projectId}
                 isLastAssistant={message.id === lastAssistantId}
                 onRegenerate={() => void regenerate()}
                 regenerating={regenerating}

@@ -10,6 +10,7 @@ import { isAllowedOrigin } from './lib/origin';
 import { registerPublicRoutes } from './routes/public';
 import { registerProviderRoutes } from './routes/providers';
 import { registerProjectRoutes } from './routes/projects';
+import { registerPromptTemplateRoutes } from './routes/prompt-templates';
 import { registerChatRoutes } from './routes/chats';
 import { registerSystemRoutes } from './routes/system';
 import { registerTerminalRoutes } from './routes/terminal';
@@ -177,6 +178,7 @@ export async function buildApiApp(context: AppContext): Promise<FastifyInstance>
   await registerPublicRoutes(app, context);
   await registerProviderRoutes(app, context);
   await registerProjectRoutes(app, context);
+  await registerPromptTemplateRoutes(app, context);
   await registerChatRoutes(app, context);
   await registerSystemRoutes(app, context);
   await registerTerminalRoutes(app, context);

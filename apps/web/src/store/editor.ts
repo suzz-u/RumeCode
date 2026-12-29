@@ -28,6 +28,7 @@ interface EditorState {
   initializeDraft: (path: string, content: string) => void;
   setDraft: (path: string, value: string) => void;
   markSaved: (path: string, savedValue: string) => void;
+  syncSavedContent: (path: string, value: string) => void;
   discardDraft: (path: string) => void;
   setSelection: (selection: { path: string; text: string } | null) => void;
   clearAll: () => void;
@@ -120,6 +121,22 @@ export const useEditorStore = create<EditorState>((set, get) => ({
             ...current,
             savedValue,
             dirty: current.value !== savedValue,
+          },
+        },
+      };
+    });
+  },
+  syncSavedContent: (path, value) => {
+    set((state) => {
+      if (!state.tabs.some((tab) => tab.path === path)) return state;
+      return {
+        drafts: {
+          ...state.drafts,
+          [path]: {
+            value,
+            savedValue: value,
+            dirty: false,
+            loaded: true,
           },
         },
       };

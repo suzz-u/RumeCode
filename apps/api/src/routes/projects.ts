@@ -9,11 +9,13 @@ import {
   fileMoveSchema,
   fileWriteSchema,
   gitCloneSchema,
+  gitRestoreFileSchema,
   projectCreateSchema,
   projectIgnoreFileUpdateSchema,
   projectInstructionFileUpdateSchema,
   projectPermissionsUpdateSchema,
   projectUpdateSchema,
+  searchReplaceSchema,
   type CheckpointDto,
 } from '@rumecode/shared';
 import {
@@ -146,6 +148,11 @@ export async function registerProjectRoutes(
     const id = routeString(request, 'id');
     const input = parseBody(request, projectPermissionsUpdateSchema);
     return { permissions: await context.projects.updatePermissions(id, input.permissions) };
+  });
+
+  app.get('/api/projects/:id/agent-runs', async (request) => {
+    const id = routeString(request, 'id');
+    return { runs: await context.projects.listAgentRuns(id, queryNumber(request, 'limit') ?? 50) };
   });
 
   app.get('/api/projects/:id/ignore-files', async (request) => {
@@ -331,6 +338,32 @@ export async function registerProjectRoutes(
     });
   });
 
+  app.post('/api/projects/:id/search/replace/preview', async (request) => {
+    const id = routeString(request, 'id');
+    const input = parseBody(request, searchReplaceSchema);
+    return context.runner.previewReplaceContent(id, {
+      pattern: input.pattern,
+      replacement: input.replacement,
+      path: input.path,
+      regex: input.regex,
+      caseSensitive: input.caseSensitive,
+      mode: 'user',
+    });
+  });
+
+  app.post('/api/projects/:id/search/replace', async (request) => {
+    const id = routeString(request, 'id');
+    const input = parseBody(request, searchReplaceSchema);
+    return context.runner.replaceContent(id, {
+      pattern: input.pattern,
+      replacement: input.replacement,
+      path: input.path,
+      regex: input.regex,
+      caseSensitive: input.caseSensitive,
+      mode: 'user',
+    });
+  });
+
   app.get('/api/projects/:id/dependencies', async (request) => {
     const id = routeString(request, 'id');
     return context.runner.inspectDependencies(id);
@@ -359,6 +392,35 @@ export async function registerProjectRoutes(
   app.get('/api/projects/:id/git/show', async (request) => {
     const id = routeString(request, 'id');
     return context.runner.gitShow(id, queryString(request, 'ref'));
+  });
+
+  app.get('/api/projects/:id/git/commit-files', async (request) => {
+    const id = routeString(request, 'id');
+    return context.runner.gitCommitFiles(id, queryString(request, 'ref'));
+  });
+
+  app.get('/api/projects/:id/git/commit-file', async (request) => {
+    const id = routeString(request, 'id');
+    const path = queryString(request, 'path');
+    if (!path) throw badRequest('INVALID_INPUT', 'path is required.');
+    return context.runner.gitReadCommitFile(id, { ref: queryString(request, 'ref'), path });
+  });
+
+  app.post('/api/projects/:id/git/restore-file', async (request) => {
+    const id = routeString(request, 'id');
+    const input = parseBody(request, gitRestoreFileSchema);
+    context.projects.get(id);
+    const file = await context.runner.gitReadCommitFile(id, input);
+    if (file.binary) {
+      throw badRequest('BINARY_FILE', 'The file in this commit is binary and cannot be restored as text.');
+    }
+    const result = await context.runner.writeFile(id, {
+      path: input.path,
+      content: file.content,
+      mode: 'user',
+      overwrite: true,
+    });
+    return { path: result.path, restoredFrom: input.ref, content: file.content };
   });
 
   app.get('/api/projects/:id/git/branches', async (request) => {

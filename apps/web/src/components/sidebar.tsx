@@ -3,8 +3,12 @@
 import * as React from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
+  BarChart3,
+  Command,
   FolderKanban,
+  FolderTree,
   GitBranch,
+  Keyboard,
   LogOut,
   MessageSquare,
   MessageSquarePlus,
@@ -13,9 +17,6 @@ import {
   Settings,
   Sparkles,
   Star,
-  FolderTree,
-  BarChart3,
-  Keyboard,
   UserRound,
   X,
 } from 'lucide-react';
@@ -46,6 +47,7 @@ export function Sidebar({
   onOpenSettings,
   onOpenUsage,
   onOpenShortcuts,
+  onOpenPalette,
   isMobile,
   onCloseMobile,
 }: {
@@ -54,6 +56,7 @@ export function Sidebar({
   onOpenSettings: (section?: string) => void;
   onOpenUsage: () => void;
   onOpenShortcuts: () => void;
+  onOpenPalette: () => void;
   isMobile: boolean;
   onCloseMobile: () => void;
 }) {
@@ -117,6 +120,17 @@ export function Sidebar({
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
+          <Tooltip content={t('commandPalette.open')}>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="size-7"
+              onClick={onOpenPalette}
+              aria-label={t('commandPalette.open')}
+            >
+              <Command />
+            </Button>
+          </Tooltip>
           <Tooltip content={t('shortcuts.open')}>
             <Button
               variant="ghost"

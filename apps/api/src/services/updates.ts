@@ -1,10 +1,16 @@
+import { spawn } from 'node:child_process';
+import fsSync from 'node:fs';
+import path from 'node:path';
 import {
   APP_VERSION,
   compareVersions,
   normalizeVersionTag,
+  type UpdateApplyResultDto,
   type UpdateAssetDto,
   type UpdateCheckResult,
+  type UpdateInstallMode,
 } from '@rumecode/shared';
+import { ApiError } from '../lib/errors';
 
 const CACHE_TTL_MS = 10 * 60 * 1000;
 const ERROR_CACHE_TTL_MS = 60 * 1000;
@@ -36,7 +42,11 @@ export class UpdateService {
   private cache: { result: UpdateCheckResult; expiresAt: number } | null = null;
   private inflight: Promise<UpdateCheckResult> | null = null;
 
-  constructor(private readonly repository: string) {}
+  constructor(
+    private readonly repository: string,
+    private readonly installMode: UpdateInstallMode = 'source',
+    private readonly portableRoot: string | null = null,
+  ) {}
 
   private baseResult(now: number): UpdateCheckResult {
     return {
@@ -51,7 +61,88 @@ export class UpdateService {
       publishedAt: null,
       notes: null,
       assets: [],
+      installMode: this.installMode,
       error: null,
+    };
+  }
+
+  async apply(): Promise<UpdateApplyResultDto> {
+    if (this.installMode !== 'portable' || !this.portableRoot) {
+      throw new ApiError(
+        400,
+        'UPDATE_NOT_SUPPORTED',
+        'In-app updates are available for the portable edition. Update Docker with "git pull && docker compose up -d --build", or a source checkout with "git pull && pnpm install".',
+      );
+    }
+    const script = path.join(this.portableRoot, 'update.mjs');
+    if (!fsSync.existsSync(script)) {
+      throw new ApiError(500, 'UPDATE_UNAVAILABLE', 'The portable updater script was not found.');
+    }
+    const check = await this.check({ force: true });
+    if (check.error) {
+      throw new ApiError(502, check.error.code, check.error.message);
+    }
+    if (!check.updateAvailable || !check.latestVersion) {
+      throw new ApiError(409, 'UPDATE_NOT_AVAILABLE', 'RumeCode is already up to date.');
+    }
+    const output = await new Promise<string>((resolve, reject) => {
+      const child = spawn(process.execPath, [script, '--update', '--yes'], {
+        cwd: this.portableRoot ?? undefined,
+        env: {
+          ...process.env,
+          RUMECODE_UPDATE_REPOSITORY: this.repository.trim(),
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let text = '';
+      const append = (chunk: Buffer): void => {
+        text += chunk.toString('utf8');
+        if (text.length > 20_000) text = text.slice(-20_000);
+      };
+      child.stdout?.on('data', append);
+      child.stderr?.on('data', append);
+      const timer = setTimeout(() => {
+        child.kill('SIGTERM');
+        reject(new ApiError(504, 'UPDATE_TIMEOUT', 'The update download timed out.'));
+      }, 6 * 60 * 1000);
+      child.on('error', (error) => {
+        clearTimeout(timer);
+        reject(new ApiError(500, 'UPDATE_FAILED', error.message));
+      });
+      child.on('exit', (code) => {
+        clearTimeout(timer);
+        if (code === 0) resolve(text.trim());
+        else {
+          const detail = text.trim().split('\n').slice(-6).join(' ');
+          reject(
+            new ApiError(
+              502,
+              'UPDATE_FAILED',
+              detail || 'The portable updater could not complete the update.',
+            ),
+          );
+        }
+      });
+    });
+    const dataDir = process.env.RUMECODE_DATA_DIR;
+    if (dataDir) {
+      try {
+        fsSync.mkdirSync(dataDir, { recursive: true });
+        fsSync.writeFileSync(
+          path.join(dataDir, '.restart-requested'),
+          String(Date.now()),
+          'utf8',
+        );
+        const timer = setTimeout(() => process.exit(75), 1200);
+        timer.unref();
+      } catch {
+        // The launcher only restarts automatically when the marker can be written.
+      }
+    }
+    return {
+      updatedTo: check.latestVersion,
+      restartRequired: true,
+      output: output || null,
     };
   }
 

@@ -4,6 +4,7 @@ import {
   modelUpdateSchema,
   providerCreateSchema,
   providerDraftSchema,
+  providerModelImportSchema,
   providerUpdateSchema,
 } from '@rumecode/shared';
 import type { AppContext } from '../context';
@@ -47,6 +48,16 @@ export async function registerProviderRoutes(
     const models = await context.providers.fetchDiscoveredModels(id);
     return { models };
   });
+
+  app.post(
+    '/api/providers/:id/models/import',
+    { config: { rateLimit: { max: 20, timeWindow: '1 minute' } } },
+    async (request) => {
+      const id = routeString(request, 'id');
+      const input = parseBody(request, providerModelImportSchema);
+      return context.models.importFromProvider(id, input.modelIds);
+    },
+  );
 
   app.get('/api/providers/:id/limits', async (request) => {
     const id = routeString(request, 'id');
